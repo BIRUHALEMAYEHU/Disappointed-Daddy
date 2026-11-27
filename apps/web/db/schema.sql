@@ -128,3 +128,16 @@ create table if not exists web_sessions (
 );
 create index if not exists web_sessions_user_recent on web_sessions (user_id, updated_at desc);
 alter table web_sessions enable row level security;
+
+-- Shareable report cards: a frozen, public copy of one repo's grades that the user chose to publish.
+create table if not exists report_cards (
+  slug        text primary key,
+  user_id     bigint not null references users(id) on delete cascade,
+  login       text not null,
+  repo        text not null,
+  data        jsonb not null,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  unique (user_id, repo)
+);
+alter table report_cards enable row level security;

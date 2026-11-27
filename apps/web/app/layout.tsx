@@ -207,6 +207,34 @@ a.stat:hover .stat-l { text-decoration: underline; }
 .hist-repo { color: var(--ink); overflow-wrap: anywhere; }
 .hist-grades { display: inline-flex; gap: 6px; font-weight: 700; }
 
+/* ---------- report card (a printed school report) ---------- */
+.rc-wrap { max-width: 860px; margin: 0 auto; }
+.rc { background: var(--field); color: var(--text); border: 1px solid var(--lo); box-shadow: 0 0 0 1px var(--hi) inset, 0 0 0 6px var(--raised) inset, 0 18px 40px -28px rgba(0,0,0,.5); padding: 36px 40px 28px; }
+.rc-head { display: flex; justify-content: space-between; gap: 24px; align-items: flex-start; border-bottom: 2px solid var(--ink); padding-bottom: 18px; }
+.rc-school { font-size: 0.8rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.rc-title { font-size: clamp(2.4rem, 6vw, 3.8rem); }
+.rc-overall { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 120px; padding: 10px 16px; border: 3px double var(--ink); }
+.rc-overall-l { font-size: 0.72rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.rc-overall-n { font: 800 3.4rem/1 var(--sans); font-stretch: 80%; color: var(--ink); }
+.rc-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; margin: 0; border-bottom: 1px solid var(--line); }
+.rc-fields > div { padding: 12px 14px 12px 0; }
+.rc-fields dt { font-size: 0.72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.rc-fields dd { margin: 2px 0 0; color: var(--ink); overflow-wrap: anywhere; }
+@media (max-width: 640px) { .rc { padding: 24px 18px 20px; } .rc-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rc-overall { min-width: 90px; } .rc-overall-n { font-size: 2.6rem; } }
+.rc-table { width: 100%; border-collapse: collapse; margin: 18px 0 8px; font-size: 0.95rem; }
+.rc-table th, .rc-table td { text-align: left; vertical-align: top; padding: 10px 10px 10px 0; border-bottom: 1px solid var(--line); }
+.rc-table thead th { font-size: 0.72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--ink); }
+.rc-table tbody th { color: var(--ink); font-weight: 650; width: 32%; }
+.rc-grade { font-weight: 700; font-size: 1.15rem; width: 60px; }
+.rc-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap; margin-top: 22px; }
+.rc-remark { font-size: 1.1rem; color: var(--ink); margin: 0; max-width: 46ch; }
+.rc-sign { display: flex; flex-direction: column; align-items: center; min-width: 180px; }
+.rc-sig { font: italic 600 2rem/1 Georgia, "Times New Roman", serif; color: var(--ink); transform: rotate(-4deg); }
+.rc-sig-line { border-top: 1px solid var(--ink); width: 100%; text-align: center; font-size: 0.75rem; color: var(--muted); padding-top: 4px; margin-top: 6px; }
+.rc-fine { font-size: 0.78rem; color: var(--muted); margin: 22px 0 0; max-width: none; }
+code.no-prompt::before { content: none; }
+@media print { .masthead, .footer, .no-print { display: none !important; } main { padding: 0; } .rc { box-shadow: none; } }
+
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 `;
 

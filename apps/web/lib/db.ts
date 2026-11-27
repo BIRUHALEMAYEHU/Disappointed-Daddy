@@ -253,3 +253,40 @@ export async function allWebProgress(userId: number): Promise<{ repo: string; da
     select repo, data, updated_at as "updatedAt" from web_progress where user_id = ${userId}
     order by updated_at desc limit 100`;
 }
+
+// ---------- report cards ----------
+
+export interface ReportCardRow {
+  slug: string;
+  userId: number;
+  login: string;
+  repo: string;
+  data: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Creates or refreshes a user's card for a repo. The slug stays the same on refresh, so badges keep working. */
+export async function upsertReportCard(p: { slug: string; userId: number; login: string; repo: string; data: unknown }): Promise<string> {
+  const [row] = await db()<{ slug: string }[]>`
+    insert into report_cards (slug, user_id, login, repo, data)
+    values (${p.slug}, ${p.userId}, ${p.login}, ${p.repo}, ${db().json(p.data as never)})
+    on conflict (user_id, repo) do update set data = excluded.data, login = excluded.login, updated_at = now()
+    returning slug`;
+  return row.slug;
+}
+
+export async function reportCardBySlug(slug: string): Promise<ReportCardRow | null> {
+  const [row] = await db()<ReportCardRow[]>`
+    select slug, user_id::int as "userId", login, repo, data, created_at as "createdAt", updated_at as "updatedAt"
+    from report_cards where slug = ${slug}`;
+  return row ?? null;
+}
+
+export async function reportCardsFor(userId: number): Promise<{ repo: string; slug: string }[]> {
+  return db()<{ repo: string; slug: string }[]>`select repo, slug from report_cards where user_id = ${userId}`;
+}
+
+export async function deleteReportCard(userId: number, repo: string): Promise<void> {
+  await db()`delete from report_cards where user_id = ${userId} and repo = ${repo}`;
+}

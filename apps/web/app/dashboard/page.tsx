@@ -1,8 +1,10 @@
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
-import { allWebProgress, recentSessions, sessionCount, type SessionRow } from "@/lib/db";
+import { allWebProgress, recentSessions, reportCardsFor, sessionCount, type SessionRow } from "@/lib/db";
 import { dadSays, GRADE_LETTER, interviewHref, overview } from "@/lib/dashboard";
 import { proSource } from "@/lib/plans";
+import { MIN_GRADED } from "@/lib/reportcard";
+import ShareButton from "./ShareButton";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard" };
@@ -29,11 +31,13 @@ export default async function DashboardPage() {
   const user = await currentUser();
   if (!user) redirect(`/api/auth/github?next=${encodeURIComponent("/dashboard")}`);
 
-  const [progressRows, sessions, interviews] = await Promise.all([
+  const [progressRows, sessions, interviews, cards] = await Promise.all([
     allWebProgress(user.id),
     recentSessions(user.id, 30),
     sessionCount(user.id),
+    reportCardsFor(user.id),
   ]);
+  const cardFor = new Map(cards.map((c) => [c.repo, c.slug]));
   const o = overview(progressRows);
   const source = proSource(user);
 
@@ -112,6 +116,9 @@ export default async function DashboardPage() {
                         <a href={interviewHref(r.repo, "talk")}>Continue</a>
                         {r.partial + r.weak > 0 && <a href={interviewHref(r.repo, "again")}>Redo weak</a>}
                         <a href={interviewHref(r.repo, "sitdown")}>Sit-down</a>
+                        {cardFor.has(r.repo)
+                          ? <a href={`/r/${cardFor.get(r.repo)}`}><b>Report card</b></a>
+                          : <ShareButton repo={r.repo} enough={r.solid + r.partial + r.weak >= MIN_GRADED} />}
                       </div>
                     </td>
                   </tr>
