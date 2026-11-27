@@ -25,7 +25,7 @@ Then pick how Dad thinks:
 ## Three ways to use it
 
 - **Terminal**: `npm install -g disappointed-dad`, then `dad` in your project (below)
-- **Browser**: sign in with GitHub at [disappointed-daddy.vercel.app](https://disappointed-daddy.vercel.app), paste a public repo and your API key, chat with Dad
+- **Browser**: sign in with GitHub at [disappointed-dad.vercel.app](https://disappointed-dad.vercel.app), paste a public repo and your API key, chat with Dad
 - **VS Code**: install the *Disappointed Dad* extension, run **Disappointed Dad: Start Interview**
 
 All three share the same interviewer; the terminal and VS Code also share your report card.

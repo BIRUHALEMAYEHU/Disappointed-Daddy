@@ -5,7 +5,7 @@ import { chargeUsage, incrementUsage } from "@/lib/db";
 import { meterSse } from "@/lib/meter";
 import { chargesCredit } from "@/lib/plans";
 import { costMicroUsd, priceFor } from "@/lib/pricing";
-import { env, PRO_REQUIRED, proDailyRequests } from "@/lib/env";
+import { appUrl, env, PRO_REQUIRED, proDailyRequests } from "@/lib/env";
 import { interviewFromKickoff, isProMode, proModelFor } from "@/lib/routing";
 import { apiError } from "@/lib/errors";
 import { MAX_BODY_BYTES, problemWith } from "@/lib/validate";
@@ -24,7 +24,7 @@ export async function POST(req: Request) {
   if (!user) return apiError(401, "authentication_error", "Not signed in. Run: dad login");
   if (!isPro(user)) {
     return apiError(402, "payment_required", user.creditMicroUsd > 0 || user.proUntil
-      ? "You're out of Dad Pro credit. Top up at https://disappointed-daddy.vercel.app/pro, or use your own key (dad config set-key)."
+      ? `You're out of Dad Pro credit. Top up at ${appUrl()}/pro, or use your own key (dad config set-key).`
       : PRO_REQUIRED);
   }
 

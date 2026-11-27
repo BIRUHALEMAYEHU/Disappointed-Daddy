@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { currentUser } from "@/lib/auth";
 
-const SITE = process.env.APP_URL ?? "https://disappointed-daddy.vercel.app";
+const SITE = process.env.APP_URL ?? "https://disappointed-dad.vercel.app";
 const DESCRIPTION =
   "An AI interviewer that reads your repository and makes you defend the design decisions in it, before a real interviewer does. Terminal, VS Code and browser.";
 
