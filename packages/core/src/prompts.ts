@@ -46,8 +46,19 @@ their code, not knowing what happens on error.
 /hint = they want the next hint-ladder step. /skip = record the current topic as weak and move on.
 /done = wrap up now: strengths, the 2-3 weakest areas, and suggest \`dad again\` to retry them.`;
 
-export function buildSystemPrompt(voice: Voice): string {
-  return `${INTERVIEWER}\n\n${voicePrompt(voice)}`;
+const MEMORY_RULES = `# Memory and spaced repetition
+The kickoff may list topics due for review and what you remember about this developer from earlier sessions and other projects.
+Use it like a real mentor would: when a topic is due, check it stuck before moving on. When a remembered weakness shows up
+again, name it ("You did this in your other repo too."). When you notice a clear pattern in how they explain things that would
+matter in any project (not a fact about this codebase), call remember_habit. At most two per session, only when you're confident.
+Habits are about the person's skills: never include code, file names, secrets or personal details.`;
+
+/**
+ * The interviewer's system prompt. `legacy` rebuilds the prompt CLI 0.1.x sent (before memory), so the
+ * hosted proxy can keep accepting older clients.
+ */
+export function buildSystemPrompt(voice: Voice, legacy = false): string {
+  return legacy ? `${INTERVIEWER}\n\n${voicePrompt(voice)}` : `${INTERVIEWER}\n\n${MEMORY_RULES}\n\n${voicePrompt(voice)}`;
 }
 
 export interface KickoffOptions {
@@ -57,11 +68,14 @@ export interface KickoffOptions {
   endless?: boolean;
   progressSummary: string;
   reviewTopics: string[];
+  /** Cross-project memory (habits and weak spots elsewhere), when the caller keeps one. */
+  memorySummary?: string;
 }
 
 /** The hidden first user message that tells the interviewer how to run this session. */
 export function buildKickoff(o: KickoffOptions): string {
   const lines = [`Previous progress for this project:\n${o.progressSummary}`, ""];
+  if (o.memorySummary) lines.push(o.memorySummary, "");
   switch (o.mode) {
     case "talk":
       lines.push(

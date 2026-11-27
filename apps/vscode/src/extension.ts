@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import {
-  DEFAULT_SERVER_URL, InterviewSession, isForbiddenPath, isProviderId, loadProgress, loadProjectConfig, loadUserConfig,
+  DEFAULT_SERVER_URL, FileMemoryStore, InterviewSession, isForbiddenPath, isProviderId, loadProgress, loadProjectConfig, loadUserConfig,
   looksLikeApiKey, looksLikeModel, PROVIDERS,
   type Mode, type Progress, type Provider, type ProviderId, type Voice,
 } from "@disappointed-dad/core";
@@ -198,7 +198,7 @@ class InterviewPanel {
     const { root, mode, hard, topic, voice, brain } = this.opts;
     await this.run(async () => {
       this.post({ type: "notice", message: "Reading your project (secrets and ignored files are skipped)…" });
-      this.session = await InterviewSession.create({ root, mode, hard, topic, voice, ...brain });
+      this.session = await InterviewSession.create({ root, mode, hard, topic, voice, memoryStore: new FileMemoryStore(), ...brain });
       this.post({ type: "notice", message: `${this.session.snapshot.fileCount} files in ${this.session.snapshot.name}.` });
       await this.session.start(this.handlers());
     });

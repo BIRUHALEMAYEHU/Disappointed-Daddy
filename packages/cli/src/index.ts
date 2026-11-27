@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import readline from "node:readline/promises";
 import Anthropic from "@anthropic-ai/sdk";
 import {
-  DEFAULT_SERVER_URL, InterviewSession, isProviderId, looksLikeApiKey, looksLikeModel, PROVIDERS, ProviderError, loadProgress, loadProjectConfig, loadUserConfig, saveUserConfig, userConfigPath,
+  DEFAULT_SERVER_URL, dueDate, dueTopics, emptyMemory, FileMemoryStore, InterviewSession, isProviderId, looksLikeApiKey, looksLikeModel, PROVIDERS, ProviderError, loadProgress, loadProjectConfig, loadUserConfig, saveUserConfig, userConfigPath,
   type Mode, type Progress, type Provider, type ProviderId, type UserConfig, type Voice,
 } from "@disappointed-dad/core";
 
@@ -25,7 +25,8 @@ Run inside the project you want to be grilled on.
   dad again             Redo the topics you got wrong before ("We've been over this.")
   dad sitdown           Strict 5-question mock interview, scored /10
   dad topic <name>      Only one area, e.g. dad topic auth
-  dad reportcard        Your grades so far
+  dad reportcard        Your grades so far, and what's due for review
+  dad memory            What Dad remembers about you across projects (dad memory forget to wipe it)
   dad proud             See if Dad is proud of you yet
 
   --hard                Harder questions, more constraint twists
@@ -131,8 +132,10 @@ function reportCard(progress: Progress) {
   }
   console.log(`\n${c.bold(`Report card: ${progress.project}`)}  ${c.dim(`updated ${progress.updated}`)}\n`);
   for (const [name, t] of topics) {
-    console.log(`  ${GRADE[t.status] ?? "? "}  ${c.bold(name)}  ${c.dim(t.notes)}`);
+    console.log(`  ${GRADE[t.status] ?? "? "}  ${c.bold(name)}  ${c.dim(`${t.notes}  (review ${dueDate(t)})`)}`);
   }
+  const due = dueTopics(progress);
+  if (due.length) console.log(`\n  ${c.bold(`Due for review today: ${due.length}`)}. Run ${c.cyan("dad again")}.`);
   if (progress.mocks.length) {
     const last = progress.mocks[progress.mocks.length - 1];
     console.log(`\n  Last sit-down: ${c.bold(`${last.score}/10`)} on ${last.date}. Weakest: ${last.weakest}`);
@@ -141,6 +144,26 @@ function reportCard(progress: Progress) {
   console.log(
     `\n  ${weak ? `"${weak} topic${weak > 1 ? "s" : ""} to work on. I expected more." Run ${c.cyan("dad again")}.` : '"Straight A\'s. Run dad proud."'}\n`,
   );
+}
+
+async function memory(forget: boolean) {
+  const store = new FileMemoryStore();
+  if (forget) {
+    await store.save(emptyMemory());
+    console.log(`\n"Fine. I've forgotten everything." ${c.dim(`(cleared ${store.path})`)}\n`);
+    return;
+  }
+  const { habits } = await store.load();
+  if (!habits.length) {
+    console.log(`\n${c.bold("Memory")}: empty. Dad notes habits he spots across your projects, never code.\n`);
+    return;
+  }
+  console.log(`\n${c.bold("What Dad remembers about you")}  ${c.dim(store.path)}\n`);
+  for (const h of habits) {
+    const mark = h.kind === "strength" ? c.green("+") : c.red("-");
+    console.log(`  ${mark} ${h.text}  ${c.dim(`noticed ${h.seen}x, last ${h.last}${h.project ? ` in ${h.project}` : ""}`)}`);
+  }
+  console.log(c.dim(`\n  Wipe it: dad memory forget\n`));
 }
 
 function proud(progress: Progress) {
@@ -328,6 +351,7 @@ export async function main(argv: string[], defaultVoice: Voice) {
   }
   if (p.command === "reportcard") return reportCard(loadProgress(root));
   if (p.command === "proud") return proud(loadProgress(root));
+  if (p.command === "memory") return memory(p.rest[0] === "forget");
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.on("SIGINT", () => { console.log(c.dim("\n\"Fine. Walk away. We'll talk later.\"")); process.exit(0); });
@@ -414,6 +438,7 @@ export async function main(argv: string[], defaultVoice: Voice) {
     if (provider === "hosted") console.log(c.dim("Dad Pro: snippets pass through the Disappointed Dad server to the AI and are never stored."));
     const session = await InterviewSession.create({
       root,
+      memoryStore: new FileMemoryStore(),
       provider,
       ollamaUrl: p.ollamaUrl,
       serverUrl: serverUrl(config),

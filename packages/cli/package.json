@@ -1,6 +1,6 @@
 {
   "name": "disappointed-dad",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "I'm not angry. I'm just disappointed you can't explain your own backend. An AI interviewer that makes you defend your code.",
   "license": "MIT",
   "type": "module",

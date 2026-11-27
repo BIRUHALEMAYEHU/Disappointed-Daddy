@@ -2,8 +2,14 @@ import { buildSystemPrompt, TOOLS } from "@disappointed-dad/core";
 
 export const MAX_BODY_BYTES = 1_500_000;
 const MAX_MESSAGES = 300;
-const GENUINE_PROMPTS = new Set([buildSystemPrompt("dad"), buildSystemPrompt("daddy")]);
-const TOOL_NAMES = TOOLS.map((t) => t.name).sort().join(",");
+// Current clients, plus CLI 0.1.x (before memory: no memory rules and no remember_habit tool).
+const GENUINE_PROMPTS = new Set([
+  buildSystemPrompt("dad"), buildSystemPrompt("daddy"), buildSystemPrompt("dad", true), buildSystemPrompt("daddy", true),
+]);
+const TOOL_SETS = new Set([
+  TOOLS.map((t) => t.name).sort().join(","),
+  TOOLS.map((t) => t.name).filter((n) => n !== "remember_habit").sort().join(","),
+]);
 
 /**
  * Checks that a request really is a Disappointed Dad interview, so Pro can't be used
@@ -22,6 +28,6 @@ export function problemWith(body: unknown): string | null {
     return "Not a Disappointed Dad session.";
   }
   const names = Array.isArray(b.tools) ? (b.tools as Array<{ name?: unknown }>).map((t) => String(t?.name)).sort().join(",") : "";
-  if (names !== TOOL_NAMES) return "Not a Disappointed Dad session.";
+  if (!TOOL_SETS.has(names)) return "Not a Disappointed Dad session.";
   return null;
 }

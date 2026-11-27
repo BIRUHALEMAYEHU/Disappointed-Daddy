@@ -4,6 +4,7 @@ export * from "./github.js";
 export * from "./providers.js";
 export * from "./openai.js";
 export * from "./progress.js";
+export * from "./memory.js";
 export * from "./prompts.js";
 export * from "./voices.js";
 export * from "./config.js";

@@ -1,5 +1,7 @@
 /** Pure helpers that turn stored progress into dashboard numbers. No database access here, so it's easy to test. */
 
+import { dueDate } from "@disappointed-dad/core";
+
 export type Status = "solid" | "partial" | "weak";
 
 export interface RepoSummary {
@@ -19,8 +21,19 @@ export interface WeakTopic {
   lastAsked: string;
 }
 
+export interface DueTopic {
+  repo: string;
+  topic: string;
+  status: Status;
+  notes: string;
+  due: string;
+}
+
 export interface Overview {
   repos: RepoSummary[];
+  /** Spaced repetition: topics whose review date has come, any grade. */
+  due: DueTopic[];
+  /** Weak or partial topics that aren't due yet. */
   needsWork: WeakTopic[];
   graded: number;
   solidShare: number | null;
@@ -33,12 +46,15 @@ const str = (v: unknown): v is string => typeof v === "string";
 /** Reads one stored progress blob defensively: anything malformed is skipped, never thrown. */
 function parse(data: unknown) {
   const d = (data && typeof data === "object" ? data : {}) as { topics?: unknown; mocks?: unknown };
-  const topics: { topic: string; status: Status; notes: string; lastAsked: string }[] = [];
+  const topics: { topic: string; status: Status; notes: string; lastAsked: string; due: string }[] = [];
   if (d.topics && typeof d.topics === "object") {
     for (const [topic, t] of Object.entries(d.topics as Record<string, unknown>)) {
-      const r = (t && typeof t === "object" ? t : {}) as { status?: unknown; notes?: unknown; lastAsked?: unknown };
+      const r = (t && typeof t === "object" ? t : {}) as { status?: unknown; notes?: unknown; lastAsked?: unknown; due?: unknown; streak?: unknown };
       if (!STATUSES.includes(r.status as Status)) continue;
-      topics.push({ topic, status: r.status as Status, notes: str(r.notes) ? r.notes : "", lastAsked: str(r.lastAsked) ? r.lastAsked : "" });
+      const status = r.status as Status;
+      const lastAsked = str(r.lastAsked) ? r.lastAsked : "";
+      const due = dueDate({ status, lastAsked, due: str(r.due) ? r.due : undefined, streak: typeof r.streak === "number" ? r.streak : undefined });
+      topics.push({ topic, status, notes: str(r.notes) ? r.notes : "", lastAsked, due });
     }
   }
   const mocks = (Array.isArray(d.mocks) ? d.mocks : [])
@@ -46,8 +62,13 @@ function parse(data: unknown) {
   return { topics, mocks };
 }
 
-export function overview(rows: { repo: string; data: unknown; updatedAt: Date }[], needsWorkLimit = 8): Overview {
+export function overview(
+  rows: { repo: string; data: unknown; updatedAt: Date }[],
+  needsWorkLimit = 8,
+  today = new Date().toISOString().slice(0, 10),
+): Overview {
   const repos: RepoSummary[] = [];
+  const due: DueTopic[] = [];
   const needsWork: WeakTopic[] = [];
   let lastMock: Overview["lastMock"] = null;
   for (const row of rows) {
@@ -56,13 +77,18 @@ export function overview(rows: { repo: string; data: unknown; updatedAt: Date }[
     const latest = mocks.length ? mocks[mocks.length - 1] : null;
     repos.push({ repo: row.repo, updatedAt: row.updatedAt, solid: count("solid"), partial: count("partial"), weak: count("weak"), lastMock: latest });
     if (latest && (!lastMock || latest.date > lastMock.date)) lastMock = { repo: row.repo, date: latest.date, score: latest.score };
-    for (const t of topics) if (t.status !== "solid") needsWork.push({ repo: row.repo, ...t, status: t.status });
+    for (const t of topics) {
+      if (t.due <= today) due.push({ repo: row.repo, topic: t.topic, status: t.status, notes: t.notes, due: t.due });
+      else if (t.status !== "solid") needsWork.push({ repo: row.repo, topic: t.topic, status: t.status, notes: t.notes, lastAsked: t.lastAsked });
+    }
   }
   // Weak before partial; within each, the one Dad asked about longest ago first.
   needsWork.sort((a, b) => (a.status === b.status ? a.lastAsked.localeCompare(b.lastAsked) : a.status === "weak" ? -1 : 1));
+  const rank: Record<Status, number> = { weak: 0, partial: 1, solid: 2 };
+  due.sort((a, b) => rank[a.status] - rank[b.status] || a.due.localeCompare(b.due));
   const graded = repos.reduce((n, r) => n + r.solid + r.partial + r.weak, 0);
   const solid = repos.reduce((n, r) => n + r.solid, 0);
-  return { repos, needsWork: needsWork.slice(0, needsWorkLimit), graded, solidShare: graded ? solid / graded : null, lastMock };
+  return { repos, due, needsWork: needsWork.slice(0, needsWorkLimit), graded, solidShare: graded ? solid / graded : null, lastMock };
 }
 
 /** Dad's one-liner at the top of the dashboard. */

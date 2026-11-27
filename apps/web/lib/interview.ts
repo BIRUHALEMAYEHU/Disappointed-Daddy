@@ -1,8 +1,34 @@
 import {
-  buildSnapshot, emptyProgress, GitHubSource,
-  type Progress, type ProgressStore, type RepoSnapshot,
+  buildSnapshot, emptyProgress, GitHubSource, normalizeMemory,
+  type Memory, type MemoryStore, type Progress, type ProgressStore, type RepoSnapshot,
 } from "@disappointed-dad/core";
-import { loadWebProgress, saveWebProgress } from "./db";
+import { allWebProgress, loadMemory, loadWebProgress, saveMemory, saveWebProgress } from "./db";
+
+/** Dad's cross-project memory of one user, in the database. */
+export class DbMemoryStore implements MemoryStore {
+  constructor(private readonly userId: number) {}
+  async load(): Promise<Memory> {
+    return normalizeMemory(await loadMemory(this.userId));
+  }
+  async save(memory: Memory): Promise<void> {
+    await saveMemory(this.userId, normalizeMemory(memory));
+  }
+}
+
+/** Weak and partial topics from the user's other repos, for Dad to connect the dots. Weak first, at most `limit`. */
+export async function otherProjectsWeak(userId: number, currentRepo: string, limit = 6): Promise<string[]> {
+  const rows = await allWebProgress(userId);
+  const found: { label: string; weak: boolean }[] = [];
+  for (const row of rows) {
+    if (row.repo === currentRepo) continue;
+    const topics = (row.data as { topics?: Record<string, { status?: string }> } | null)?.topics;
+    if (!topics || typeof topics !== "object") continue;
+    for (const [name, t] of Object.entries(topics)) {
+      if (t?.status === "weak" || t?.status === "partial") found.push({ label: `${name.slice(0, 80)} (${t.status}, ${row.repo})`, weak: t.status === "weak" });
+    }
+  }
+  return found.sort((a, b) => Number(b.weak) - Number(a.weak)).slice(0, limit).map((f) => f.label);
+}
 
 /** Grades for one user + repo, kept in the database (topic names and notes only, no code). */
 export class DbProgressStore implements ProgressStore {

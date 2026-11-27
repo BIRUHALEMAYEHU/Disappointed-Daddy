@@ -10,7 +10,7 @@ import { costMicroUsd } from "@/lib/pricing";
 
 class OutOfCredit extends Error {}
 import { byokDailyRequests, env, PRO_REQUIRED, proDailyRequests } from "@/lib/env";
-import { DbProgressStore, loadRepo } from "@/lib/interview";
+import { DbMemoryStore, DbProgressStore, loadRepo, otherProjectsWeak } from "@/lib/interview";
 import { freeModels } from "@/lib/free";
 import { isProMode, proModelFor, type ProMode } from "@/lib/routing";
 import { freeStatusFor } from "@/lib/free-server";
@@ -138,6 +138,9 @@ export async function POST(req: Request) {
           source,
           snapshot,
           progressStore: new DbProgressStore(user.id, `${owner}/${repo}`.toLowerCase()),
+          memoryStore: new DbMemoryStore(user.id),
+          // Only needed to write the kickoff, so only looked up on the first turn.
+          otherProjectsWeak: body.message === null ? await otherProjectsWeak(user.id, `${owner}/${repo}`.toLowerCase()).catch(() => []) : [],
           history: body.history,
           mode: body.mode,
           voice: body.voice,

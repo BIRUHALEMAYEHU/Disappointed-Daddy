@@ -141,3 +141,6 @@ create table if not exists report_cards (
   unique (user_id, repo)
 );
 alter table report_cards enable row level security;
+
+-- Cross-project memory: short habits Dad noticed about the user (no code). Viewable and deletable on the dashboard.
+alter table users add column if not exists memory jsonb;

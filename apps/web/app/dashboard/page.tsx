@@ -5,6 +5,8 @@ import { dadSays, GRADE_LETTER, interviewHref, overview } from "@/lib/dashboard"
 import { proSource } from "@/lib/plans";
 import { MIN_GRADED } from "@/lib/reportcard";
 import ShareButton from "./ShareButton";
+import MemoryList from "./MemoryList";
+import { DbMemoryStore } from "@/lib/interview";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard" };
@@ -37,6 +39,7 @@ export default async function DashboardPage() {
     sessionCount(user.id),
     reportCardsFor(user.id),
   ]);
+  const memory = await new DbMemoryStore(user.id).load().catch(() => ({ habits: [] }));
   const cardFor = new Map(cards.map((c) => [c.repo, c.slug]));
   const o = overview(progressRows);
   const source = proSource(user);
@@ -48,9 +51,11 @@ export default async function DashboardPage() {
 
       <div className="row" style={{ marginBottom: 8 }}>
         <a className="btn" href="/interview">New interview</a>
-        {o.needsWork[0] && (
+        {o.due[0] ? (
+          <a className="chip" href={interviewHref(o.due[0].repo, "again")}>Review {o.due.length} due topic{o.due.length === 1 ? "" : "s"}</a>
+        ) : o.needsWork[0] ? (
           <a className="chip" href={interviewHref(o.needsWork[0].repo, "again")}>Redo what you got wrong</a>
-        )}
+        ) : null}
       </div>
 
       <div className="stats">
@@ -70,10 +75,34 @@ export default async function DashboardPage() {
         </a>
       </div>
 
+      {o.due.length > 0 && (
+        <section className="dash-section">
+          <h2>Due for review</h2>
+          <p className="muted">
+            Spaced repetition: weak topics come back the next day, partial ones in 3 days, solid ones in a week, then 3 weeks, then 2 months.
+          </p>
+          <ul className="needs">
+            {o.due.slice(0, 10).map((t) => (
+              <li key={`${t.repo}/${t.topic}`} className={`verdict v-${t.status}`}>
+                <div className="needs-head">
+                  <span className="grade-name">{t.status.toUpperCase()}</span>
+                  <b>{t.topic}</b>
+                  <span className="muted small mono">{t.repo}</span>
+                  <span className="muted small">due {t.due}</span>
+                  <a className="small right" href={interviewHref(t.repo, "topic", t.topic)}>Review now</a>
+                </div>
+                {t.notes && <div className="muted small">{t.notes}</div>}
+              </li>
+            ))}
+          </ul>
+          {o.due.length > 10 && <p className="muted small">And {o.due.length - 10} more.</p>}
+        </section>
+      )}
+
       {o.needsWork.length > 0 && (
         <section className="dash-section">
           <h2>Needs work</h2>
-          <p className="muted">Weakest first, across every repo. Dad will bring these up again.</p>
+          <p className="muted">Weakest first, across every repo. Not due yet, but you can drill them any time.</p>
           <ul className="needs">
             {o.needsWork.map((t) => (
               <li key={`${t.repo}/${t.topic}`} className={`verdict v-${t.status}`}>
@@ -127,6 +156,12 @@ export default async function DashboardPage() {
             </table>
           </div>
         )}
+      </section>
+
+      <section className="dash-section">
+        <h2>What Dad remembers about you</h2>
+        <p className="muted">Habits Dad noticed across all your projects. He brings them up in new repos. You can make him forget any of them.</p>
+        <MemoryList initial={memory.habits} />
       </section>
 
       <section className="dash-section">

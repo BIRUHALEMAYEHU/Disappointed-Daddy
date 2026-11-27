@@ -6,6 +6,7 @@ import {
 } from "./progress.js";
 import { buildSnapshot, commitForModel, FsSource, readForModel, type RepoSnapshot, type RepoSource } from "./scanner.js";
 import type { Voice } from "./voices.js";
+import { rememberHabit, summarizeMemory, type Memory, type MemoryStore } from "./memory.js";
 import { streamChat, toChatMessages, toChatTools } from "./openai.js";
 import { PROVIDERS, type ProviderId } from "./providers.js";
 
@@ -35,6 +36,10 @@ export interface SessionOptions {
   root?: string;
   /** Where grades are saved. Defaults to `<root>/.disappointed-dad/progress.json`. */
   progressStore?: ProgressStore;
+  /** Cross-project memory of the developer's habits. Without one, Dad has no memory beyond this project. */
+  memoryStore?: MemoryStore;
+  /** Weak topics from the developer's other projects (the web app knows these), e.g. "Caching (me/api)". */
+  otherProjectsWeak?: string[];
   /** Resume an earlier conversation (the web app keeps it in the browser between requests). */
   history?: History;
   /** Reuse a snapshot built earlier (the web app caches it). */
@@ -111,6 +116,21 @@ export const TOOLS: Anthropic.Beta.BetaTool[] = [
     strict: true,
   },
   {
+    name: "remember_habit",
+    description:
+      "Remember a pattern in how this developer explains their code that would matter in any project, e.g. 'Explains what code does but rarely why' or 'Strong on SQL indexing'. At most two per session. Never include code, file names, secrets or personal details.",
+    input_schema: {
+      type: "object",
+      properties: {
+        habit: { type: "string", description: "One short sentence about the person's skill, under 140 characters" },
+        kind: { type: "string", enum: ["weakness", "strength"] },
+      },
+      required: ["habit", "kind"],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+  {
     name: "record_mock_score",
     description: "Save the final score of a sit-down mock interview.",
     input_schema: {
@@ -142,6 +162,7 @@ export class InterviewSession {
     readonly snapshot: RepoSnapshot,
     readonly progress: Progress,
     private readonly messages: History,
+    private readonly memory: Memory | null,
   ) {
     this.local = opts.provider === "ollama";
     // Both system blocks stay identical for the whole session so the prompt cache keeps hitting.
@@ -156,6 +177,7 @@ export class InterviewSession {
       endless: opts.endless,
       progressSummary: summarizeProgress(progress),
       reviewTopics: reviewQueue(progress),
+      memorySummary: memory ? summarizeMemory(memory, opts.otherProjectsWeak) : undefined,
     });
   }
 
@@ -190,7 +212,8 @@ export class InterviewSession {
     // Local models usually have much smaller context windows, so send a smaller snapshot.
     const snapshot = opts.snapshot ?? (await buildSnapshot(source, { maxChars: local ? 20_000 : undefined }));
     const progress = await store.load();
-    return new InterviewSession(opts, client, source, store, snapshot, progress, [...(opts.history ?? [])]);
+    const memory = opts.memoryStore ? await opts.memoryStore.load().catch(() => null) : null;
+    return new InterviewSession(opts, client, source, store, snapshot, progress, [...(opts.history ?? [])], memory);
   }
 
   /** The conversation so far (to resume later with `history`). */
@@ -299,6 +322,14 @@ export class InterviewSession {
         await this.persist(h);
         await h.onVerdict?.({ topic, status: status as Status, notes });
         return { content: "Saved.", isError: false };
+      }
+      case "remember_habit": {
+        const { habit, kind } = input;
+        if (!str(habit) || (kind !== "weakness" && kind !== "strength")) return bad("habit and kind");
+        if (!this.memory || !this.opts.memoryStore) return { content: "Memory is off for this session.", isError: false };
+        if (!rememberHabit(this.memory, habit, kind, this.snapshot.name)) return bad("habit is too short");
+        await this.opts.memoryStore.save(this.memory);
+        return { content: "Remembered.", isError: false };
       }
       case "record_mock_score": {
         const { score, weakest } = input;

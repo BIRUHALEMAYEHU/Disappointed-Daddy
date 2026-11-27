@@ -290,3 +290,14 @@ export async function reportCardsFor(userId: number): Promise<{ repo: string; sl
 export async function deleteReportCard(userId: number, repo: string): Promise<void> {
   await db()`delete from report_cards where user_id = ${userId} and repo = ${repo}`;
 }
+
+// ---------- cross-project memory ----------
+
+export async function loadMemory(userId: number): Promise<unknown | null> {
+  const [row] = await db()<{ memory: unknown }[]>`select memory from users where id = ${userId}`;
+  return row?.memory ?? null;
+}
+
+export async function saveMemory(userId: number, memory: unknown): Promise<void> {
+  await db()`update users set memory = ${db().json(memory as never)} where id = ${userId}`;
+}

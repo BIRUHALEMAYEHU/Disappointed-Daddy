@@ -33,9 +33,18 @@ test("overview counts grades per repo and overall", () => {
   assert.deepEqual(o.repos.map((r) => [r.repo, r.solid, r.partial, r.weak]), [["me/api", 1, 1, 1], ["me/web", 0, 0, 1]]);
 });
 
-test("needs work: weak before partial, oldest first, solid excluded", () => {
-  const o = overview(rows);
+test("needs work: weak before partial, oldest first, solid excluded (nothing due yet)", () => {
+  const o = overview(rows, 8, "2026-11-01");
+  assert.deepEqual(o.due, []);
   assert.deepEqual(o.needsWork.map((t) => t.topic), ["State", "Caching", "Retries"]);
+});
+
+test("due for review: any grade whose date has come, weak first; moved out of needs work", () => {
+  // Caching weak asked 11-18 -> due 11-19; Retries partial 11-10 -> 11-13; Auth solid 11-19 -> 11-26; State weak 11-01 -> 11-02.
+  const o = overview(rows, 8, "2026-11-20");
+  assert.deepEqual(o.due.map((t) => t.topic), ["State", "Caching", "Retries"]);
+  assert.deepEqual(o.needsWork, []);
+  assert.deepEqual(overview(rows, 8, "2026-11-26").due.map((t) => t.topic), ["State", "Caching", "Retries", "Auth"]);
 });
 
 test("last sit-down is the most recent across repos", () => {
