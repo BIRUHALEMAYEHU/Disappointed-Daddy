@@ -110,3 +110,21 @@ alter table credit_ledger    enable row level security;
 alter table cli_tokens    enable row level security;
 alter table device_codes  enable row level security;
 alter table usage_daily   enable row level security;
+
+-- Session history (web): one row per interview. Stores only Dad's verdicts (topic, grade, his one-line note)
+-- and the mock score. No code, and none of the user's answers.
+create table if not exists web_sessions (
+  id          uuid primary key,
+  user_id     bigint not null references users(id) on delete cascade,
+  repo        text not null,
+  mode        text not null,
+  hard        boolean not null default false,
+  tier        text not null,
+  turns       integer not null default 0,
+  verdicts    jsonb not null default '[]'::jsonb,
+  mock_score  integer,
+  started_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists web_sessions_user_recent on web_sessions (user_id, updated_at desc);
+alter table web_sessions enable row level security;

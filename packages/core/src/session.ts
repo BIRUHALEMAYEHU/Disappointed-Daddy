@@ -64,6 +64,10 @@ export interface SessionHandlers {
   onProgressCreated?: (where: string) => void;
   /** Called after every model response with its token usage (used to meter hosted usage). */
   onUsage?: (usage: Anthropic.Beta.BetaUsage | Anthropic.Usage, model: string) => void | Promise<void>;
+  /** Called when Dad grades a decision (used for session history). */
+  onVerdict?: (verdict: { topic: string; status: Status; notes: string }) => void | Promise<void>;
+  /** Called when a sit-down mock interview is scored. */
+  onMockScore?: (score: number, weakest: string) => void | Promise<void>;
 }
 
 /** The interviewer's tools. Exported so the hosted proxy can verify requests use exactly these. */
@@ -293,6 +297,7 @@ export class InterviewSession {
         const fileList = Array.isArray(files) ? files.filter(str) : [];
         recordVerdict(this.progress, topic, status as Status, fileList, notes);
         await this.persist(h);
+        await h.onVerdict?.({ topic, status: status as Status, notes });
         return { content: "Saved.", isError: false };
       }
       case "record_mock_score": {
@@ -300,6 +305,7 @@ export class InterviewSession {
         if (typeof score !== "number" || score < 0 || score > 10 || !str(weakest)) return bad("score 0-10 and weakest");
         recordMock(this.progress, Math.round(score), weakest);
         await this.persist(h);
+        await h.onMockScore?.(Math.round(score), weakest);
         return { content: "Saved.", isError: false };
       }
       default:

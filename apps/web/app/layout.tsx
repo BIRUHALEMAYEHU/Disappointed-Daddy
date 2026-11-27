@@ -174,6 +174,39 @@ main:has(.interview) { max-width: 1180px; }
 .grade { display: inline-block; min-width: 28px; font-family: var(--mono); font-weight: 700; }
 .code { font: 700 1.9rem var(--mono); letter-spacing: .12em; color: var(--ink); }
 
+/* ---------- repo picker ---------- */
+.repo-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; }
+.repo-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; text-align: left; font: inherit; color: var(--text); background: none; border: 0; border-bottom: 1px solid var(--line); padding: 9px 12px; cursor: pointer; }
+.repo-row:hover { background: var(--field); }
+.repo-row.on { background: var(--raised); box-shadow: inset 3px 0 0 var(--ink); }
+.repo-name { font-family: var(--mono); font-size: 0.92rem; color: var(--ink); overflow-wrap: anywhere; }
+.repo-meta { white-space: nowrap; }
+.repo-desc { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-empty { padding: 10px 12px; }
+.tag { font: 500 0.72rem var(--sans); color: var(--muted); border: 1px solid var(--line); border-radius: 2px; padding: 0 5px; margin-left: 8px; vertical-align: 1px; }
+@media (max-width: 520px) { .repo-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- dashboard ---------- */
+.stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 28px 0 8px; }
+@media (max-width: 820px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.stat { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; text-decoration: none; color: var(--text); }
+a.stat:hover .stat-l { text-decoration: underline; }
+.stat-n { font: 700 1.6rem/1.1 var(--mono); color: var(--ink); }
+.stat-l { font-size: 0.85rem; color: var(--muted); }
+.dash-section { padding: 36px 0 4px; }
+.dash-section h2 { margin-bottom: 8px; }
+.needs { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 2px; }
+.needs-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.history { border: 1px solid var(--lo); background: var(--raised); margin: 16px 0; }
+.hist { border-bottom: 1px solid var(--line); }
+.hist:last-child { border-bottom: 0; }
+.hist summary { display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; padding: 11px 16px; cursor: pointer; }
+.hist summary:hover { background: var(--field); }
+.hist[open] summary { background: var(--sunken); border-bottom: 1px solid var(--line); }
+.hist > ul, .hist > p { margin: 0; padding: 10px 16px 14px; }
+.hist-repo { color: var(--ink); overflow-wrap: anywhere; }
+.hist-grades { display: inline-flex; gap: 6px; font-weight: 700; }
+
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 `;
 
@@ -195,6 +228,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           <div className="masthead-in">
             <a className="wordmark" href="/">Disappointed Dad<small>v0.1</small></a>
             <nav className="nav" aria-label="Main">
+              {user && <a href="/dashboard">Dashboard</a>}
               <a href="/interview">Interview</a>
               <a href="/pro">Pro</a>
               {user ? (
@@ -202,7 +236,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                   <button className="link" type="submit" title={`Signed in as ${user.login}`}>Sign out</button>
                 </form>
               ) : (
-                <a className="chip" href="/api/auth/github?next=%2Finterview">Sign in</a>
+                <a className="chip" href="/api/auth/github?next=%2Fdashboard">Sign in</a>
               )}
             </nav>
           </div>

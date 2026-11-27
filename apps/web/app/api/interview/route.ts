@@ -4,7 +4,7 @@ import {
   type History, type Mode, type ProviderId, type Voice,
 } from "@disappointed-dad/core";
 import { currentUser, githubToken, isPro, isSameOrigin } from "@/lib/auth";
-import { chargeUsage, incrementUsage } from "@/lib/db";
+import { chargeUsage, incrementUsage, saveSessionEvent, type SessionKey } from "@/lib/db";
 import { chargesCredit } from "@/lib/plans";
 import { costMicroUsd } from "@/lib/pricing";
 
@@ -47,7 +47,11 @@ interface Body {
   tier?: "free";
   /** Dad Pro model routing: auto (default), max or economy. */
   proMode?: ProMode;
+  /** Random id the browser picks for this interview, so its verdicts are grouped in the history. */
+  sessionId?: string;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function parseBody(raw: string): Body | string {
   if (raw.length > MAX_BODY_BYTES) return "This session got too long. Start a new one.";
@@ -66,6 +70,7 @@ function parseBody(raw: string): Body | string {
   if (b.mode === "topic" && (typeof b.topic !== "string" || !b.topic.trim())) return "Which topic?";
   if (b.tier !== undefined && b.tier !== "free") return "Invalid tier.";
   if (b.proMode !== undefined && !isProMode(b.proMode)) return "Invalid Pro mode.";
+  if (b.sessionId !== undefined && (typeof b.sessionId !== "string" || !UUID.test(b.sessionId))) return "Invalid session.";
   if (b.provider !== undefined && !isProviderId(b.provider)) return "Unsupported AI provider.";
   if (b.apiKey !== undefined && (typeof b.apiKey !== "string" || !looksLikeApiKey(b.apiKey.trim()))) {
     return "That doesn't look like an API key. Paste it again without spaces.";
@@ -111,6 +116,16 @@ export async function POST(req: Request) {
   // Pro routing: which of our models handles this interview (only used when Pro pays).
   const proModel = proModelFor(body.proMode ?? "auto", { mode: body.mode, hard: body.hard });
 
+  // Session history: only Dad's verdicts and the mock score are kept. A failure here never stops the interview.
+  const sessionKey: SessionKey | null = body.sessionId
+    ? {
+        id: body.sessionId.toLowerCase(), userId: user.id, repo: `${owner}/${repo}`.toLowerCase(), mode: body.mode,
+        hard: Boolean(body.hard), tier: free ? "free" : ownKey ? `key:${byokProvider}` : `pro:${body.proMode ?? "auto"}`,
+      }
+    : null;
+  const history = (e: Parameters<typeof saveSessionEvent>[1]) =>
+    sessionKey ? saveSessionEvent(sessionKey, e).catch(() => undefined) : Promise.resolve();
+
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const emit = (event: object) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
@@ -142,6 +157,8 @@ export async function POST(req: Request) {
           onText: (delta: string) => emit({ type: "text", delta }),
           onToolUse: (kind: string, detail: string) => emit({ type: "tool", kind, detail }),
           onNotice: (message: string) => emit({ type: "notice", message }),
+          onVerdict: (verdict: { topic: string; status: "solid" | "partial" | "weak"; notes: string }) => history({ verdict }),
+          onMockScore: (mockScore: number) => history({ mockScore }),
           onUsage: metered
             ? async (usage: Parameters<typeof costMicroUsd>[0] & { input_tokens?: number; output_tokens?: number }, model: string) => {
                 const balance = await chargeUsage({
@@ -158,6 +175,7 @@ export async function POST(req: Request) {
         };
         if (body.message === null) await session.start(handlers);
         else await session.send(body.message, handlers);
+        await history({ turn: true });
         emit({ type: "done", history: session.history });
       } catch (err) {
         // Never include the raw error: an SDK error could echo request details.

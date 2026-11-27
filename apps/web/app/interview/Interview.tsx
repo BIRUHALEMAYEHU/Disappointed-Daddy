@@ -42,6 +42,86 @@ const PROVIDERS = [
 ] as const;
 type ProviderId = (typeof PROVIDERS)[number]["id"];
 
+interface RepoItem {
+  fullName: string;
+  description: string | null;
+  language: string | null;
+  stars: number;
+  fork: boolean;
+  pushedAt: string | null;
+}
+
+/** "3d ago" style age for the repo list. */
+function age(iso: string | null) {
+  if (!iso) return "";
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+  if (days < 1) return "today";
+  if (days < 30) return `${days}d ago`;
+  if (days < 365) return `${Math.floor(days / 30)}mo ago`;
+  return `${Math.floor(days / 365)}y ago`;
+}
+
+/** Searchable list of the user's public repos; typing any owner/name still works for other people's repos. */
+function RepoPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [repos, setRepos] = useState<RepoItem[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    fetch("/api/repos")
+      .then(async (r) => {
+        const data = (await r.json().catch(() => ({}))) as { repos?: RepoItem[]; error?: string };
+        if (!live) return;
+        if (Array.isArray(data.repos)) setRepos(data.repos);
+        else setError(data.error ?? "Couldn't load your repositories.");
+      })
+      .catch(() => live && setError("Couldn't load your repositories."));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const q = value.trim().toLowerCase().replace(/^https?:\/\/github\.com\//, "");
+  const exact = repos?.some((r) => r.fullName.toLowerCase() === q);
+  const shown = (repos ?? []).filter((r) => !q || exact || r.fullName.toLowerCase().includes(q) || r.description?.toLowerCase().includes(q));
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <label>
+        <span className="label">Repository</span>
+        <input
+          className="field"
+          required
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Search your repos, or type any public owner/name"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </label>
+      {repos === null && !error && <p className="muted small" style={{ margin: 0 }}>Loading your repositories…</p>}
+      {error && <p className="muted small" style={{ margin: 0 }}>{error}</p>}
+      {repos && repos.length === 0 && <p className="muted small" style={{ margin: 0 }}>No public repositories on your account. Type any public owner/name above.</p>}
+      {repos && repos.length > 0 && (
+        <div className="repo-list sunken" role="listbox" aria-label="Your repositories">
+          {shown.length === 0 && <div className="repo-empty muted small">No match in your repos. Starting will use &ldquo;{value.trim()}&rdquo; as typed.</div>}
+          {shown.map((r) => (
+            <button
+              type="button"
+              role="option"
+              aria-selected={r.fullName.toLowerCase() === q}
+              key={r.fullName}
+              className={`repo-row ${r.fullName.toLowerCase() === q ? "on" : ""}`}
+              onClick={() => onChange(r.fullName)}
+            >
+              <span className="repo-name">{r.fullName}{r.fork && <span className="tag">fork</span>}</span>
+              <span className="repo-meta muted small">{[r.language, r.stars ? `${r.stars} stars` : "", age(r.pushedAt)].filter(Boolean).join("  ·  ")}</span>
+              {r.description && <span className="repo-desc muted small">{r.description}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface FreeInfo {
   ok: boolean;
   block: string | null;
@@ -113,6 +193,8 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [proMode, setProMode] = useState<"auto" | "max" | "economy">("auto");
   const history = useRef<unknown[]>([]);
+  /** Groups this interview's verdicts in the dashboard history. A new one per "Start". */
+  const sessionId = useRef<string>("");
   const bottom = useRef<HTMLDivElement>(null);
 
   async function loadFree() {
@@ -121,7 +203,12 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   }
 
   useEffect(() => {
-    setRepo(readLocal("dd_repo") ?? "");
+    // Links from the dashboard can preselect a repo, mode and topic: /interview?repo=a/b&mode=topic&topic=auth
+    const params = new URLSearchParams(window.location.search);
+    const qMode = params.get("mode");
+    setRepo(params.get("repo") ?? readLocal("dd_repo") ?? "");
+    if (MODES.some((m) => m.value === qMode)) setMode(qMode as Mode);
+    if (params.get("topic")) setTopic(params.get("topic")!.slice(0, 120));
     const savedProvider = readLocal("dd_provider");
     const p = (PROVIDERS.some((x) => x.id === savedProvider) ? savedProvider : "anthropic") as ProviderId;
     setProvider(p);
@@ -191,7 +278,7 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          repo, mode, voice, topic: topic || undefined, hard, history: history.current, message,
+          repo, mode, voice, topic: topic || undefined, hard, history: history.current, message, sessionId: sessionId.current || undefined,
           ...(tier === "free"
             ? { tier: "free" }
             : tier === "pro"
@@ -256,6 +343,7 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
       await loadFree();
     }
     history.current = [];
+    sessionId.current = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : "";
     setLines([]);
     setStarted(true);
     refreshProgress(repo);
@@ -276,10 +364,7 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
         <h1>Sit down, {login}.</h1>
         <p className="quote">&ldquo;Which project are we talking about?&rdquo;</p>
         <form onSubmit={start} className="card stack">
-          <label>
-            <span className="label">GitHub repo (public)</span>
-            <input className="field" required placeholder="owner/name or https://github.com/owner/name" value={repo} onChange={(e) => setRepo(e.target.value)} />
-          </label>
+          <RepoPicker value={repo} onChange={setRepo} />
           <div className="modes">
             {MODES.map((m) => (
               <button type="button" key={m.value} className={`chip ${mode === m.value ? "on" : ""}`} onClick={() => setMode(m.value)}>{m.label}</button>
@@ -399,7 +484,7 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
             <button type="button" className="link small" onClick={toggleDaddy}>{voice === "daddy" ? "Daddy mode is on (turn off)" : "Hidden mode"}</button>
           </div>
         </form>
-        <p className="muted small">Dad reads your repo through GitHub. The conversation stays in this tab; only your grades are saved.</p>
+        <p className="muted small">Dad reads your repo through GitHub. The conversation stays in this tab. Only Dad&rsquo;s grades and one-line notes are saved, for your <a href="/dashboard">dashboard</a>.</p>
       </>
     );
   }

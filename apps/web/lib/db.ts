@@ -183,3 +183,73 @@ export async function usageToday(userId: number): Promise<number> {
     select requests from usage_daily where user_id = ${userId} and day = (now() at time zone 'utc')::date`;
   return row?.requests ?? 0;
 }
+
+// ---------- dashboard and session history ----------
+
+export type VerdictStatus = "solid" | "partial" | "weak";
+export interface SessionVerdict {
+  topic: string;
+  status: VerdictStatus;
+  notes: string;
+}
+export interface SessionRow {
+  id: string;
+  repo: string;
+  mode: string;
+  hard: boolean;
+  tier: string;
+  turns: number;
+  verdicts: SessionVerdict[];
+  mockScore: number | null;
+  startedAt: Date;
+  updatedAt: Date;
+}
+export interface SessionKey {
+  id: string;
+  userId: number;
+  repo: string;
+  mode: string;
+  hard: boolean;
+  tier: string;
+}
+
+/**
+ * Records one event of a web interview. Creates the row on first use. The `where` makes sure a
+ * session id can only ever be updated by the user who created it.
+ */
+export async function saveSessionEvent(k: SessionKey, e: { turn?: boolean; verdict?: SessionVerdict; mockScore?: number }) {
+  const verdicts = e.verdict
+    ? [{ topic: e.verdict.topic.slice(0, 120), status: e.verdict.status, notes: e.verdict.notes.slice(0, 400) }]
+    : [];
+  await db()`
+    insert into web_sessions (id, user_id, repo, mode, hard, tier, turns, verdicts, mock_score)
+    values (${k.id}, ${k.userId}, ${k.repo}, ${k.mode}, ${k.hard}, ${k.tier}, ${e.turn ? 1 : 0},
+      ${db().json(verdicts)}, ${e.mockScore ?? null})
+    on conflict (id) do update set
+      turns = web_sessions.turns + excluded.turns,
+      verdicts = case when jsonb_array_length(web_sessions.verdicts) < 100
+        then web_sessions.verdicts || excluded.verdicts else web_sessions.verdicts end,
+      mock_score = coalesce(excluded.mock_score, web_sessions.mock_score),
+      updated_at = now()
+    where web_sessions.user_id = excluded.user_id`;
+}
+
+export async function recentSessions(userId: number, limit = 30): Promise<SessionRow[]> {
+  return db()<SessionRow[]>`
+    select id::text, repo, mode, hard, tier, turns, verdicts, mock_score as "mockScore",
+      started_at as "startedAt", updated_at as "updatedAt"
+    from web_sessions where user_id = ${userId} and (turns > 0 or jsonb_array_length(verdicts) > 0)
+    order by updated_at desc limit ${limit}`;
+}
+
+export async function sessionCount(userId: number): Promise<number> {
+  const [row] = await db()<{ n: number }[]>`
+    select count(*)::int as n from web_sessions where user_id = ${userId} and turns > 0`;
+  return row.n;
+}
+
+export async function allWebProgress(userId: number): Promise<{ repo: string; data: unknown; updatedAt: Date }[]> {
+  return db()<{ repo: string; data: unknown; updatedAt: Date }[]>`
+    select repo, data, updated_at as "updatedAt" from web_progress where user_id = ${userId}
+    order by updated_at desc limit 100`;
+}
