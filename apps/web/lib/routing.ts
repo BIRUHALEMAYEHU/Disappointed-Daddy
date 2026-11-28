@@ -2,7 +2,8 @@
  * Which model Dad Pro uses. Credit is charged at each model's real price (lib/pricing.ts),
  * so cheaper routing directly stretches users' credit.
  *
- *   auto    = the strongest model for strict mock interviews and Hard mode, a cheaper strong model otherwise
+ *   auto    = the strongest model for Hard mode, a cheaper strong model otherwise (sit-downs included,
+ *             unless PRO_SITDOWN_MODEL says otherwise)
  *   max     = the strongest model always
  *   economy = the cheapest model
  */
@@ -26,7 +27,9 @@ export function proModelFor(
   const m = proModels(env);
   if (proMode === "max") return m.max;
   if (proMode === "economy") return m.economy;
-  return interview.mode === "sitdown" || interview.hard ? m.max : m.standard;
+  if (interview.hard) return m.max;
+  if (interview.mode === "sitdown") return env.PRO_SITDOWN_MODEL || m.standard;
+  return m.standard;
 }
 
 /**

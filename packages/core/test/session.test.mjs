@@ -117,3 +117,28 @@ test("a tool call cut off at max_tokens is dropped so the next turn isn't poison
   assert.equal(requests.length, 1, "the cut-off tool is not run");
   assert.match(notices[0], /cut off/);
 });
+
+test("the snapshot block carries a 1-hour cache marker; the conversation keeps the default", async () => {
+  fakeApi([{ blocks: [{ type: "text", text: "Hi" }], stop: "end_turn" }]);
+  const s = await session();
+  await s.start(handlers());
+  const r = requests[0];
+  assert.deepEqual(r.system[1].cache_control, { type: "ephemeral", ttl: "1h" });
+  assert.equal(r.system[0].cache_control, undefined);
+  assert.deepEqual(r.cache_control, { type: "ephemeral" });
+});
+
+test("re-reading the same unchanged file returns a short note instead of the text again", async () => {
+  const files = { "a.ts": "export const a = 1;" };
+  const readable = { ...source, readFile: async (p) => files[p] ?? null };
+  fakeApi([
+    { blocks: [{ type: "tool_use", id: "t1", name: "read_file", input: { path: "a.ts" } }], stop: "tool_use" },
+    { blocks: [{ type: "tool_use", id: "t2", name: "read_file", input: { path: "a.ts" } }], stop: "tool_use" },
+    { blocks: [{ type: "text", text: "Done." }], stop: "end_turn" },
+  ]);
+  const s = await session({ source: readable });
+  await s.start(handlers());
+  const results = s.history.filter((m) => m.role === "user" && Array.isArray(m.content)).map((m) => m.content[0].content);
+  assert.equal(results[0], "export const a = 1;");
+  assert.match(results[1], /Already shown earlier/);
+});

@@ -24,6 +24,10 @@ const SENSITIVE = [
 
 export const BINARY_EXT = /\.(png|jpe?g|gif|webp|ico|bmp|svg|pdf|zip|rar|7z|gz|tar|mp[34]|mov|avi|woff2?|ttf|otf|eot|exe|dll|so|dylib|class|jar|pyc|lock|db|sqlite)$/i;
 
+/** Lockfiles and generated output: large, and nothing a person decided line by line. Never read for the model. */
+export const GENERATED =
+  /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|composer\.lock|Cargo\.lock|poetry\.lock|Gemfile\.lock|go\.sum)$|\.min\.(js|css)$|\.map$|\.snap$/i;
+
 const MANIFESTS = /^(package\.json|requirements\.txt|pyproject\.toml|setup\.py|Pipfile|go\.mod|Cargo\.toml|pom\.xml|build\.gradle(\.kts)?|composer\.json|Gemfile|Dockerfile|docker-compose\.ya?ml|compose\.ya?ml|vercel\.json|netlify\.toml|tsconfig\.json|next\.config\.(js|mjs|ts)|vite\.config\.(js|ts))$/i;
 const ENTRY = /(^|\/)(server|app|main|index|routes?|api|middleware|schema|models?|db|database|auth)\.(js|ts|mjs|cjs|jsx|tsx|py|go|rb|php|java|kt|rs)$/i;
 const SCHEMA = /(^|\/)(prisma\/schema\.prisma|.*\.sql|.*models?\.py|.*schema\.(ts|js|graphql|gql))$/i;
@@ -31,7 +35,8 @@ const SCHEMA = /(^|\/)(prisma\/schema\.prisma|.*\.sql|.*models?\.py|.*schema\.(t
 const MAX_TREE = 500;
 const MAX_FILE_CHARS = 8_000;
 const MAX_SNAPSHOT_CHARS = 60_000;
-export const MAX_READ_CHARS = 40_000;
+/** Longest single read_file result. Longer files are read in line ranges. */
+export const MAX_READ_CHARS = 16_000;
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
 export function isSensitive(rel: string): boolean {
@@ -150,13 +155,46 @@ export async function listSafeFiles(source: RepoSource): Promise<string[]> {
     .sort();
 }
 
-/** Tool backend: read one project file for the model. */
-export async function readForModel(source: RepoSource, rel: string): Promise<string> {
+/**
+ * Tool backend: read one project file (or a range of its lines) for the model.
+ * Long files return their start plus a note on how to read further, so a 4,000-line file costs what it's worth.
+ */
+export async function readForModel(source: RepoSource, rel: string, range: { start?: number; end?: number } = {}): Promise<string> {
   if (isForbiddenPath(rel)) return `Refused: "${rel}" is outside the project, ignored, or may contain secrets.`;
   if (BINARY_EXT.test(rel)) return `Refused: "${rel}" is a binary or lock file.`;
+  if (GENERATED.test(rel.replace(/\\/g, "/"))) {
+    return `Refused: "${rel}" is a lockfile or generated file. Read the manifest (e.g. package.json) or the source instead.`;
+  }
   const text = await source.readFile(rel.replace(/\\/g, "/"));
   if (text === null) return `Could not read "${rel}" (missing, too large, or binary).`;
-  return capText(text, MAX_READ_CHARS);
+  return sliceLines(text, range);
+}
+
+/** Picks lines start..end (1-based, inclusive), capped at MAX_READ_CHARS, with a header when it isn't the whole file. */
+export function sliceLines(text: string, range: { start?: number; end?: number } = {}): string {
+  const lines = text.split("\n");
+  const total = lines.length;
+  const ranged = range.start !== undefined || range.end !== undefined;
+  const start = Math.min(Math.max(1, Math.floor(range.start ?? 1)), total);
+  const end = Math.min(total, Math.max(start, Math.floor(range.end ?? total)));
+  if (!ranged && text.length <= MAX_READ_CHARS) return text;
+
+  let out = "";
+  let last = start - 1;
+  for (let i = start - 1; i < end; i++) {
+    const next = lines[i] + "\n";
+    if (out.length + next.length > MAX_READ_CHARS) break;
+    out += next;
+    last = i + 1;
+  }
+  if (last < start) {
+    // A single enormous line (minified code, data): show its start.
+    out = lines[start - 1].slice(0, MAX_READ_CHARS) + "\n";
+    last = start;
+  }
+  const header = `[Lines ${start}-${last} of ${total}]`;
+  const more = last < total ? `\n[${total - last} more lines. To read on, call read_file with start_line ${last + 1}.]` : "";
+  return `${header}\n${out}${more}`;
 }
 
 /** Tool backend: show one commit, with diffs of sensitive files removed. */
@@ -207,7 +245,7 @@ export async function buildSnapshot(source: RepoSource, opts: { maxChars?: numbe
     return Infinity;
   };
   const keyFiles = files
-    .filter((f) => !BINARY_EXT.test(f) && score(f) !== Infinity)
+    .filter((f) => !BINARY_EXT.test(f) && !GENERATED.test(f) && score(f) !== Infinity)
     .sort((a, b) => score(a) - score(b))
     .slice(0, 25);
 

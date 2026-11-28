@@ -58,16 +58,18 @@ const cache = (g.__repoCache ??= new Map());
  * Keyed per user, so one user's view of a repo is never served to another.
  * The cache lives in memory only and expires after 10 minutes.
  */
-export async function loadRepo(userId: number, owner: string, repo: string, token: string | null): Promise<Cached> {
-  const key = `${userId}:${owner}/${repo}`.toLowerCase();
+export async function loadRepo(userId: number, owner: string, repo: string, token: string | null, sha?: string | null): Promise<Cached> {
+  // With a pinned commit the code can't change, so a cached copy is always the same snapshot.
+  const key = `${userId}:${owner}/${repo}@${sha ?? "latest"}`.toLowerCase();
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit;
 
-  const source = await new GitHubSource(owner, repo, token ?? undefined).init();
+  const source = await new GitHubSource(owner, repo, token ?? undefined).init(sha ?? undefined);
   const snapshot = await buildSnapshot(source);
   const entry = { source, snapshot, at: Date.now() };
 
   cache.set(key, entry);
+  if (!sha) cache.set(`${userId}:${owner}/${repo}@${source.sha}`.toLowerCase(), entry);
   if (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value!);
   return entry;
 }

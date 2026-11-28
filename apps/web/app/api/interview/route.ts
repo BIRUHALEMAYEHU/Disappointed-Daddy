@@ -11,7 +11,8 @@ import { affordableOutputTokens, costMicroUsd, promptTokens } from "@/lib/pricin
 
 import { byokDailyRequests, env, PRO_REQUIRED, proDailyRequests } from "@/lib/env";
 import { DbMemoryStore, DbProgressStore, loadRepo, otherProjectsWeak } from "@/lib/interview";
-import { thinkingMismatch } from "@/lib/limits";
+import { snapshotCacheTtl, thinkingMismatch } from "@/lib/limits";
+import { makePin, readPin } from "@/lib/pin";
 import { freeModels } from "@/lib/free";
 import { isProMode, proModelFor, type ProMode } from "@/lib/routing";
 import { freeStatusFor } from "@/lib/free-server";
@@ -55,6 +56,8 @@ interface Body {
   proMode?: ProMode;
   /** Random id the browser picks for this interview, so its verdicts are grouped in the history. */
   sessionId?: string;
+  /** The signed commit pin from the first turn's "done" event. */
+  pin?: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -160,7 +163,9 @@ export async function POST(req: Request) {
         }
       };
       try {
-        const { source, snapshot } = await loadRepo(user.id, owner, repo, await githubToken());
+        // Later turns read the same commit as the first one (see lib/pin.ts).
+        const pinned = body.message === null ? null : readPin(body.pin, user.id, `${owner}/${repo}`);
+        const { source, snapshot } = await loadRepo(user.id, owner, repo, await githubToken(), pinned);
         if (source.tokenRejected && body.message === null) {
           emit({ type: "notice", message: "Your GitHub sign-in has expired, so Dad is reading this public repo without it. Sign out and back in on the home page to refresh it." });
         }
@@ -187,6 +192,7 @@ export async function POST(req: Request) {
               : { provider: "anthropic" as const, apiKey: ownKey ?? env("ANTHROPIC_API_KEY"), model: ownKey ? body.model?.trim() || undefined : proModel }),
           signal: abort.signal,
           thinkingMismatch: thinkingMismatch(),
+          snapshotCacheTtl: snapshotCacheTtl(),
           // Pro: each response is capped (and, for prepaid credit, capped by what the balance can pay for).
           ...(!ownKey && !free
             ? { maxTokens: () => (metered ? affordableOutputTokens(balance, proModel, raw.length, PRO_MAX_OUTPUT) : PRO_MAX_OUTPUT) }
@@ -217,7 +223,7 @@ export async function POST(req: Request) {
         if (body.message === null) await session.start(handlers);
         else await session.send(body.message, handlers);
         await history({ turn: true });
-        emit({ type: "done", history: session.history });
+        emit({ type: "done", history: session.history, pin: makePin(user.id, `${owner}/${repo}`, source.sha) });
       } catch (err) {
         if (abort.signal.aborted) return; // the tab closed: nobody to tell, nothing went wrong
         // Never include the raw error: an SDK error could echo request details.

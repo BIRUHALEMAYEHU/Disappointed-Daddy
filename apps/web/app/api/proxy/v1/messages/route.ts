@@ -10,7 +10,7 @@ import { appUrl, env, PRO_REQUIRED, proDailyRequests } from "@/lib/env";
 import { interviewFromKickoff, isProMode, proModelFor } from "@/lib/routing";
 import { apiError } from "@/lib/errors";
 import { logError } from "@/lib/errorlog";
-import { thinkingMismatch } from "@/lib/limits";
+import { snapshotCacheTtl, thinkingMismatch } from "@/lib/limits";
 import { MAX_BODY_BYTES, problemWith, withoutClientCacheMarkers } from "@/lib/validate";
 
 export const runtime = "nodejs";
@@ -58,6 +58,7 @@ export async function POST(req: Request) {
   if (metered) maxTokens = affordableOutputTokens(user.creditMicroUsd, model, raw.length, maxTokens);
 
   const mismatch = thinkingMismatch();
+  const ttl = snapshotCacheTtl();
   const betas: Anthropic.Beta.AnthropicBeta[] = [];
   if (supportsFallbacks(model)) betas.push("server-side-fallback-2026-07-01");
   if (mismatch) betas.push("thinking-binding-controls-2026-08-01");
@@ -74,7 +75,8 @@ export async function POST(req: Request) {
         ...(mismatch ? { thinking: { type: "adaptive" as const, block_binding: { prefix_mismatch_behavior: mismatch } } } : {}),
         output_config: { effort: "medium" },
         cache_control: { type: "ephemeral" },
-        system: b.system.map(({ type, text }) => ({ type, text })),
+        // The snapshot gets a longer-lived cache entry, so a long pause before answering doesn't re-send the repo at full price.
+        system: b.system.map(({ type, text }, i) => (i === 1 && ttl ? { type, text, cache_control: { type: "ephemeral" as const, ttl } } : { type, text })),
         tools: TOOLS,
         messages: withoutClientCacheMarkers(b.messages),
         stream: true,
@@ -86,7 +88,7 @@ export async function POST(req: Request) {
       const metering = meterSse(upstream.body, async (usage, servedBy) => {
         await chargeUsage({
           userId: user.id,
-          costMicroUsd: costMicroUsd(usage, model, servedBy),
+          costMicroUsd: costMicroUsd(usage, model, servedBy, { ttl: ttl ?? "5m" }),
           model: servedBy ?? model,
           inputTokens: promptTokens(usage),
           outputTokens: usage.output_tokens ?? 0,

@@ -18,6 +18,8 @@ export function parseGithubRepo(input: string): { owner: string; repo: string } 
 export class GitHubSource implements RepoSource {
   readonly name: string;
   private branch = "";
+  /** The commit every read is pinned to, so the code can't change under an interview. */
+  sha = "";
   private sizes = new Map<string, number>();
   private files: string[] = [];
   isPrivate = false;
@@ -59,13 +61,24 @@ export class GitHubSource implements RepoSource {
     return { data, res };
   }
 
-  async init(): Promise<this> {
+  /**
+   * Loads the file list. With `sha`, reads that exact commit (the web passes back the one it started with);
+   * otherwise the latest commit on the default branch.
+   */
+  async init(sha?: string): Promise<this> {
     const meta = await this.api<{ default_branch: string; private: boolean }>("");
     if (!meta) throw new Error(`Repository ${this.owner}/${this.repo} not found (or it's private).`);
     this.branch = meta.data.default_branch;
     this.isPrivate = meta.data.private;
+    if (sha && /^[0-9a-f]{40}$/i.test(sha)) {
+      this.sha = sha.toLowerCase();
+    } else {
+      const head = await this.api<{ sha: string }>(`/commits/${encodeURIComponent(this.branch)}`);
+      if (!head?.data?.sha) throw new Error("Repository is empty.");
+      this.sha = head.data.sha;
+    }
     const tree = await this.api<{ tree: Array<{ path: string; type: string; size?: number }>; truncated: boolean }>(
-      `/git/trees/${encodeURIComponent(this.branch)}?recursive=1`,
+      `/git/trees/${this.sha}?recursive=1`,
     );
     if (!tree) throw new Error("Repository is empty.");
     this.truncated = tree.data.truncated;
@@ -85,14 +98,14 @@ export class GitHubSource implements RepoSource {
     const size = this.sizes.get(rel);
     if (size === undefined || size > MAX_FILE_BYTES) return null;
     const encoded = rel.split("/").map(encodeURIComponent).join("/");
-    const got = await this.api<string>(`/contents/${encoded}?ref=${encodeURIComponent(this.branch)}`, "application/vnd.github.raw");
+    const got = await this.api<string>(`/contents/${encoded}?ref=${this.sha}`, "application/vnd.github.raw");
     if (!got || got.data.includes("\0")) return null;
     return got.data;
   }
 
   async gitSummary(): Promise<GitSummary | null> {
     const commits = await this.api<Array<{ sha: string; commit: { message: string; author: { date: string } | null } }>>(
-      `/commits?sha=${encodeURIComponent(this.branch)}&per_page=80`,
+      `/commits?sha=${this.sha}&per_page=80`,
     );
     if (!commits) return null;
     const log = commits.data
@@ -101,7 +114,7 @@ export class GitHubSource implements RepoSource {
     // Total count trick: with per_page=1, the "last" page number equals the commit count.
     let count: number | null = commits.data.length < 80 ? commits.data.length : null;
     if (count === null) {
-      const one = await this.api<unknown[]>(`/commits?sha=${encodeURIComponent(this.branch)}&per_page=1`);
+      const one = await this.api<unknown[]>(`/commits?sha=${this.sha}&per_page=1`);
       const last = one?.res.headers.get("link")?.match(/[?&]page=(\d+)>;\s*rel="last"/);
       count = last ? Number(last[1]) : null;
     }

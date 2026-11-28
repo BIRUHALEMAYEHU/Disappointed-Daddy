@@ -3,11 +3,18 @@ import assert from "node:assert/strict";
 import { interviewFromKickoff, isProMode, proModelFor } from "../lib/routing.ts";
 import { buildKickoff } from "@disappointed-dad/core";
 
-test("auto: Opus for sit-down and hard, Sonnet otherwise", () => {
+test("auto: Opus for Hard mode, Sonnet otherwise (sit-downs included)", () => {
   assert.equal(proModelFor("auto", { mode: "talk" }, {}), "claude-sonnet-5-5");
   assert.equal(proModelFor("auto", { mode: "again" }, {}), "claude-sonnet-5-5");
-  assert.equal(proModelFor("auto", { mode: "sitdown" }, {}), "claude-opus-5-5");
+  assert.equal(proModelFor("auto", { mode: "sitdown" }, {}), "claude-sonnet-5-5");
+  assert.equal(proModelFor("auto", { mode: "sitdown", hard: true }, {}), "claude-opus-5-5");
   assert.equal(proModelFor("auto", { mode: "talk", hard: true }, {}), "claude-opus-5-5");
+  assert.equal(proModelFor("max", { mode: "sitdown" }, {}), "claude-opus-5-5");
+});
+
+test("PRO_SITDOWN_MODEL switches sit-downs back (the off switch)", () => {
+  assert.equal(proModelFor("auto", { mode: "sitdown" }, { PRO_SITDOWN_MODEL: "claude-opus-5-5" }), "claude-opus-5-5");
+  assert.equal(proModelFor("auto", { mode: "talk" }, { PRO_SITDOWN_MODEL: "claude-opus-5-5" }), "claude-sonnet-5-5");
 });
 
 test("max and economy", () => {

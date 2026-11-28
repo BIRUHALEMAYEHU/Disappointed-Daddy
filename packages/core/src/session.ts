@@ -76,6 +76,11 @@ export interface SessionOptions {
    * "drop_block" (default) degrades gracefully instead of failing the whole turn; null sends nothing.
    */
   thinkingMismatch?: "drop_block" | "error" | null;
+  /**
+   * Cache lifetime for the repo snapshot block (Anthropic only). "1h" (default) survives long pauses between
+   * answers, which otherwise make the next message re-send the whole repo at full price. null = no marker.
+   */
+  snapshotCacheTtl?: "1h" | "5m" | null;
 }
 
 /** Returned by onUsage to stop the turn after this response, e.g. when prepaid credit has run out. */
@@ -103,10 +108,15 @@ export interface SessionHandlers {
 export const TOOLS: Anthropic.Beta.BetaTool[] = [
   {
     name: "read_file",
-    description: "Read one file from the user's project (path relative to the project root). Secrets, .env files and ignored folders are refused.",
+    description:
+      "Read one file from the user's project (path relative to the project root). Long files come back in parts: use start_line and end_line to read further. Secrets, .env files, lockfiles and ignored folders are refused.",
     input_schema: {
       type: "object",
-      properties: { path: { type: "string", description: "Relative path, e.g. src/routes/auth.ts" } },
+      properties: {
+        path: { type: "string", description: "Relative path, e.g. src/routes/auth.ts" },
+        start_line: { type: "integer", description: "Optional: first line to read (1-based). Use it for long files." },
+        end_line: { type: "integer", description: "Optional: last line to read (inclusive)." },
+      },
       required: ["path"],
       additionalProperties: false,
     },
@@ -359,12 +369,43 @@ export class InterviewSession {
         ...(mismatch ? { thinking: { type: "adaptive" as const, block_binding: { prefix_mismatch_behavior: mismatch } } } : {}),
         output_config: { effort: this.opts.effort ?? "medium" },
         cache_control: { type: "ephemeral" },
-        system: this.system,
+        system: this.systemWithCache(),
         tools: TOOLS,
         messages: this.messages,
       },
       this.opts.signal ? { signal: this.opts.signal } : undefined,
     );
+  }
+
+  /** System blocks as sent: the snapshot block carries its own (longer) cache marker. */
+  private systemWithCache(): Anthropic.Beta.BetaTextBlockParam[] {
+    const ttl = this.opts.snapshotCacheTtl === undefined ? "1h" : this.opts.snapshotCacheTtl;
+    if (!ttl) return this.system;
+    return this.system.map((block, i) => (i === 1 ? { ...block, cache_control: { type: "ephemeral" as const, ttl } } : block));
+  }
+
+  /**
+   * If this exact read (same path and range) already happened in this conversation with the same result, say so
+   * instead of paying for the same text twice. Looked up from the history, so it works across web requests too.
+   */
+  private earlierRead(path: string, start: unknown, end: unknown, content: string): boolean {
+    const ids = new Set<string>();
+    for (const m of this.messages) {
+      if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+      for (const b of m.content) {
+        if (b.type !== "tool_use" || b.name !== "read_file") continue;
+        const inp = (b.input ?? {}) as Record<string, unknown>;
+        if (inp.path === path && inp.start_line === start && inp.end_line === end) ids.add(b.id);
+      }
+    }
+    if (!ids.size) return false;
+    for (const m of this.messages) {
+      if (m.role !== "user" || !Array.isArray(m.content)) continue;
+      for (const b of m.content) {
+        if (b.type === "tool_result" && ids.has(b.tool_use_id) && b.content === content) return true;
+      }
+    }
+    return false;
   }
 
   /** Runs a tool and turns any unexpected failure into an error result, so one bad read never ends the interview. */
@@ -383,8 +424,14 @@ export class InterviewSession {
     switch (block.name) {
       case "read_file": {
         if (!str(input.path)) return bad("path must be a string");
-        h.onToolUse?.("read", input.path);
-        return { content: await readForModel(this.source, input.path), isError: false };
+        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+        const range = { start: num(input.start_line), end: num(input.end_line) };
+        h.onToolUse?.("read", range.start || range.end ? `${input.path}:${range.start ?? 1}-${range.end ?? ""}` : input.path);
+        const content = await readForModel(this.source, input.path, range);
+        if (this.earlierRead(input.path, input.start_line, input.end_line, content)) {
+          return { content: "Already shown earlier in this conversation, unchanged.", isError: false };
+        }
+        return { content, isError: false };
       }
       case "show_commit": {
         if (!str(input.hash)) return bad("hash must be a string");

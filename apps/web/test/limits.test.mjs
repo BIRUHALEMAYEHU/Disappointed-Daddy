@@ -49,3 +49,10 @@ test("client cache markers are stripped from messages, nothing else changes", ()
   assert.deepEqual(out[1], { role: "assistant", content: [{ type: "text", text: "a" }] });
   assert.ok(msgs[1].content[0].cache_control, "the input is not mutated");
 });
+
+test("snapshot cache TTL: 1 hour by default, 5 minutes or off on request", async () => {
+  const { snapshotCacheTtl } = await import("../lib/limits.ts");
+  assert.equal(snapshotCacheTtl({}), "1h");
+  assert.equal(snapshotCacheTtl({ CACHE_TTL_SYSTEM: "5m" }), "5m");
+  assert.equal(snapshotCacheTtl({ CACHE_TTL_SYSTEM: "off" }), null);
+});

@@ -212,6 +212,8 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   const [adjusted, setAdjusted] = useState("");
   /** Groups this interview's verdicts in the dashboard history. A new one per "Start". */
   const sessionId = useRef<string>("");
+  /** Signed commit pin from the server, so every turn reads the same code. */
+  const pin = useRef<string>("");
   const bottom = useRef<HTMLDivElement>(null);
 
   async function loadFree() {
@@ -296,7 +298,7 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           repo, mode, voice, topic: topic || undefined, hard,
-          jobDescription: mode === "job" && message === null ? jobDescription : undefined, history: history.current, message, sessionId: sessionId.current || undefined,
+          jobDescription: mode === "job" && message === null ? jobDescription : undefined, history: history.current, message, sessionId: sessionId.current || undefined, pin: pin.current || undefined,
           ...(tier === "free"
             ? { tier: "free" }
             : tier === "pro"
@@ -323,13 +325,16 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
           const raw = buffer.slice(0, nl);
           buffer = buffer.slice(nl + 1);
           if (!raw.trim()) continue;
-          const e = JSON.parse(raw) as { type: string; delta?: string; kind?: string; detail?: string; message?: string; history?: unknown[]; balanceMicroUsd?: number };
+          const e = JSON.parse(raw) as { type: string; delta?: string; kind?: string; detail?: string; message?: string; history?: unknown[]; balanceMicroUsd?: number; pin?: string };
           if (e.type === "credit" && typeof e.balanceMicroUsd === "number") setCreditMicro(e.balanceMicroUsd);
           if (e.type === "text") append(e.delta ?? "");
           else if (e.type === "tool") add({ who: "tool", text: `${name} is looking at ${e.kind === "commit" ? "commit " : ""}${e.detail}` });
           else if (e.type === "notice") add({ who: "notice", text: e.message ?? "" });
           else if (e.type === "error") add({ who: "error", text: e.message ?? "Something went wrong." });
-          else if (e.type === "done" && e.history) history.current = e.history;
+          else if (e.type === "done" && e.history) {
+            history.current = e.history;
+            if (typeof e.pin === "string") pin.current = e.pin;
+          }
         }
       }
       return true;
@@ -361,6 +366,7 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
       await loadFree();
     }
     history.current = [];
+    pin.current = "";
     setVotes({});
     setRealism(0);
     setComment("");
