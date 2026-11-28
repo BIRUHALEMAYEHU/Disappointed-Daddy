@@ -185,6 +185,13 @@ main:has(.interview) { max-width: 1180px; }
 .scale .chip { padding: 5px 0; flex: 1; justify-content: center; }
 .scale-l { display: flex; justify-content: space-between; font-size: 0.75rem; }
 
+/* ---------- your dad (settings) ---------- */
+.pref-row { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 8px 16px; align-items: center; }
+.pref-row .label { margin: 0; }
+@media (max-width: 640px) { .pref-row { grid-template-columns: minmax(0, 1fr); } }
+.mem-form { width: 100%; }
+.chip.small { padding: 4px 10px; font-size: 0.85rem; }
+
 /* ---------- repo picker ---------- */
 .repo-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; }
 .repo-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; text-align: left; font: inherit; color: var(--text); background: none; border: 0; border-bottom: 1px solid var(--line); padding: 9px 12px; cursor: pointer; }
@@ -268,6 +275,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <a className="wordmark" href="/">Disappointed Dad<small>v0.1</small></a>
             <nav className="nav" aria-label="Main">
               {user && <a href="/dashboard">Dashboard</a>}
+              {user && <a className="hide-sm" href="/me">Your Dad</a>}
               <a href="/interview">Interview</a>
               <a href="/pro">Pro</a>
               {user ? (

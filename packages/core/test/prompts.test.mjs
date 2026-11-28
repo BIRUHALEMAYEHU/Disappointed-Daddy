@@ -24,7 +24,7 @@ test("published prompt versions are unchanged", () => {
 test("the current prompt is the newest version and carries the hiring-panel calibration", () => {
   assert.equal(buildSystemPrompt("dad"), buildSystemPrompt("dad", PROMPT_VERSION));
   assert.match(buildSystemPrompt("dad"), /hiring panels/);
-  assert.match(buildSystemPrompt("daddy"), /Level: <junior \/ mid \/ senior>/, "both voices get the same rigor");
+  assert.match(buildSystemPrompt("daddy"), /Level: <junior \/ mid \/ senior \/ staff>/, "both voices get the same rigor");
 });
 
 test("sit-down kickoff is a real loop and keeps the phrase Pro routing looks for", () => {

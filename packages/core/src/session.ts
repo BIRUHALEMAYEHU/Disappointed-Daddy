@@ -40,6 +40,8 @@ export interface SessionOptions {
   memoryStore?: MemoryStore;
   /** Weak topics from the developer's other projects (the web app knows these), e.g. "Caching (me/api)". */
   otherProjectsWeak?: string[];
+  /** The developer's own settings for how Dad runs sessions, already written as short lines. */
+  preferences?: string;
   /** Resume an earlier conversation (the web app keeps it in the browser between requests). */
   history?: History;
   /** Reuse a snapshot built earlier (the web app caches it). */
@@ -178,6 +180,7 @@ export class InterviewSession {
       progressSummary: summarizeProgress(progress),
       reviewTopics: reviewQueue(progress),
       memorySummary: memory ? summarizeMemory(memory, opts.otherProjectsWeak) : undefined,
+      preferences: opts.preferences?.slice(0, 1500),
     });
   }
 

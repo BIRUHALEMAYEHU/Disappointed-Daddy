@@ -330,3 +330,60 @@ export async function feedbackToday(userId: number): Promise<number> {
     select count(*)::int as n from feedback where user_id = ${userId} and created_at > now() - interval '1 day'`;
   return row.n;
 }
+
+// ---------- personal settings and "what Dad knows" ----------
+
+export async function loadPrefs(userId: number): Promise<unknown | null> {
+  const [row] = await db()<{ prefs: unknown }[]>`select dad_prefs as prefs from users where id = ${userId}`;
+  return row?.prefs ?? null;
+}
+
+export async function savePrefs(userId: number, prefs: unknown): Promise<void> {
+  await db()`update users set dad_prefs = ${db().json(prefs as never)} where id = ${userId}`;
+}
+
+export async function deleteRepoProgress(userId: number, repo: string): Promise<void> {
+  await db()`delete from web_progress where user_id = ${userId} and repo = ${repo}`;
+}
+
+/** Removes one topic's grade from a repo. */
+export async function deleteTopic(userId: number, repo: string, topic: string): Promise<void> {
+  await db()`
+    update web_progress set data = jsonb_set(data, '{topics}', coalesce(data->'topics', '{}'::jsonb) - ${topic}), updated_at = now()
+    where user_id = ${userId} and repo = ${repo}`;
+}
+
+export async function clearSessions(userId: number): Promise<void> {
+  await db()`delete from web_sessions where user_id = ${userId}`;
+}
+
+/** Everything Dad knows about a user, for the "download my data" button. */
+export async function exportUserData(userId: number) {
+  const sql = db();
+  const [account] = await sql`
+    select login, created_at as "createdAt", memory, dad_prefs as "prefs", free_terms_accepted_at as "freeTermsAcceptedAt"
+    from users where id = ${userId}`;
+  const [progress, sessions, cards, feedback] = await Promise.all([
+    sql`select repo, data, updated_at as "updatedAt" from web_progress where user_id = ${userId} order by repo`,
+    sql`select id, repo, mode, hard, tier, turns, verdicts, mock_score as "mockScore", started_at as "startedAt"
+        from web_sessions where user_id = ${userId} order by started_at desc`,
+    sql`select slug, repo, data, updated_at as "updatedAt" from report_cards where user_id = ${userId}`,
+    sql`select session_id as "sessionId", kind, rating, turn, mode, tier, prompt_version as "promptVersion", comment, created_at as "createdAt"
+        from feedback where user_id = ${userId} order by created_at desc`,
+  ]);
+  return { account, progress, sessions, reportCards: cards, feedback };
+}
+
+/**
+ * Wipes everything Dad has learned about a user: grades, history, memory, settings, report cards and ratings.
+ * Keeps the account itself, its credit and payment records.
+ */
+export async function forgetEverything(userId: number): Promise<void> {
+  await db().begin(async (sql) => {
+    await sql`delete from web_progress where user_id = ${userId}`;
+    await sql`delete from web_sessions where user_id = ${userId}`;
+    await sql`delete from report_cards where user_id = ${userId}`;
+    await sql`delete from feedback where user_id = ${userId}`;
+    await sql`update users set memory = null, dad_prefs = null where id = ${userId}`;
+  });
+}

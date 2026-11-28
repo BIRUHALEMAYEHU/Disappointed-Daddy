@@ -4,7 +4,8 @@ import {
   type History, type Mode, type ProviderId, type Voice,
 } from "@disappointed-dad/core";
 import { currentUser, githubToken, isPro, isSameOrigin } from "@/lib/auth";
-import { chargeUsage, incrementUsage, saveSessionEvent, type SessionKey } from "@/lib/db";
+import { chargeUsage, incrementUsage, loadPrefs, saveSessionEvent, type SessionKey } from "@/lib/db";
+import { normalizePrefs, prefsToPrompt } from "@/lib/prefs";
 import { chargesCredit } from "@/lib/plans";
 import { costMicroUsd } from "@/lib/pricing";
 
@@ -141,6 +142,7 @@ export async function POST(req: Request) {
           memoryStore: new DbMemoryStore(user.id),
           // Only needed to write the kickoff, so only looked up on the first turn.
           otherProjectsWeak: body.message === null ? await otherProjectsWeak(user.id, `${owner}/${repo}`.toLowerCase()).catch(() => []) : [],
+          preferences: body.message === null ? prefsToPrompt(normalizePrefs(await loadPrefs(user.id).catch(() => null))) || undefined : undefined,
           history: body.history,
           mode: body.mode,
           voice: body.voice,

@@ -164,3 +164,6 @@ create table if not exists feedback (
 );
 create index if not exists feedback_recent on feedback (created_at desc);
 alter table feedback enable row level security;
+
+-- The user's own settings for how Dad runs their interviews (strictness, hints, humour, length, target level, notes).
+alter table users add column if not exists dad_prefs jsonb;

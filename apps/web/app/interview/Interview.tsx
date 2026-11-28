@@ -42,6 +42,12 @@ const PROVIDERS = [
 ] as const;
 type ProviderId = (typeof PROVIDERS)[number]["id"];
 
+/** Quick changes after rating an interview. Mirrors ADJUSTMENTS in lib/prefs.ts (the server checks the keys). */
+const ADJUSTMENTS: [string, string][] = [
+  ["too_easy", "Too easy"], ["too_hard", "Too hard"], ["fewer_hints", "Too many hints"], ["more_hints", "Not enough help"],
+  ["less_humor", "Less joking"], ["more_humor", "More jokes"], ["shorter", "Messages too long"], ["longer", "Explain more"],
+];
+
 interface RepoItem {
   fullName: string;
   description: string | null;
@@ -164,7 +170,7 @@ function DadText({ text }: { text: string }) {
       {text.split("\n").map((line, i) => {
         const m = line.match(/^\s*(SOLID|PARTIAL|WEAK)\b(.*)$/);
         if (m) return <div key={i} className={`verdict v-${m[1].toLowerCase()}`}><span className="grade-name">{m[1]}</span>{m[2]}</div>;
-        const lv = line.match(/^\s*Level:\s*(junior|mid|senior)\b(.*)$/i);
+        const lv = line.match(/^\s*Level:\s*(junior|mid|senior|staff)\b(.*)$/i);
         if (lv) return <div key={i} className="level"><span className="grade-name">LEVEL {lv[1].toUpperCase()}</span>{lv[2]}</div>;
         return <div key={i}>{line || " "}</div>;
       })}
@@ -200,6 +206,7 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   const [realism, setRealism] = useState(0);
   const [comment, setComment] = useState("");
   const [feedbackSent, setFeedbackSent] = useState(false);
+  const [adjusted, setAdjusted] = useState("");
   /** Groups this interview's verdicts in the dashboard history. A new one per "Start". */
   const sessionId = useRef<string>("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -354,6 +361,7 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
     setRealism(0);
     setComment("");
     setFeedbackSent(false);
+    setAdjusted("");
     sessionId.current = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : "";
     setLines([]);
     setStarted(true);
@@ -374,6 +382,12 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   function vote(turnIndex: number, rating: 1 | -1) {
     setVotes((v) => ({ ...v, [turnIndex]: rating }));
     sendFeedback({ kind: "question", turn: turnIndex, rating });
+  }
+
+  async function adjust(key: string) {
+    const res = await fetch("/api/prefs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ adjust: key }) }).catch(() => null);
+    const data = (await res?.json().catch(() => ({}))) as { summary?: string } | undefined;
+    setAdjusted(res?.ok && data?.summary ? `Saved. Next interview: ${data.summary}.` : "Couldn't save that. Try again.");
   }
 
   async function rateSession(e: FormEvent) {
@@ -597,7 +611,16 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
           <form className="realism" onSubmit={rateSession}>
             <strong>How real did this feel?</strong>
             {feedbackSent ? (
-              <p className="muted small" style={{ margin: "6px 0 0" }}>Thanks. Dad read it. He&rsquo;s not saying anything, but he read it.</p>
+              <>
+                <p className="muted small" style={{ margin: "6px 0 0" }}>Thanks. Dad read it. He&rsquo;s not saying anything, but he read it.</p>
+                <span className="small">Change Dad for next time?</span>
+                <div className="modes">
+                  {ADJUSTMENTS.map(([key, label]) => (
+                    <button type="button" key={key} className="chip small" onClick={() => adjust(key)}>{label}</button>
+                  ))}
+                </div>
+                {adjusted && <p className="small" role="status" style={{ margin: 0 }}>{adjusted} <a href="/me">All settings</a></p>}
+              </>
             ) : (
               <>
                 <div className="scale" role="radiogroup" aria-label="1 = nothing like a real interview, 5 = just like one">

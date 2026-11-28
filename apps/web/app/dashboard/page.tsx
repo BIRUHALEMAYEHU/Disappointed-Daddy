@@ -51,6 +51,7 @@ export default async function DashboardPage() {
 
       <div className="row" style={{ marginBottom: 8 }}>
         <a className="btn" href="/interview">New interview</a>
+        <a className="chip" href="/me">Your Dad settings</a>
         {o.due[0] ? (
           <a className="chip" href={interviewHref(o.due[0].repo, "again")}>Review {o.due.length} due topic{o.due.length === 1 ? "" : "s"}</a>
         ) : o.needsWork[0] ? (
@@ -160,7 +161,9 @@ export default async function DashboardPage() {
 
       <section className="dash-section">
         <h2>What Dad remembers about you</h2>
-        <p className="muted">Habits Dad noticed across all your projects. He brings them up in new repos. You can make him forget any of them.</p>
+        <p className="muted">
+          Habits Dad noticed across all your projects. He brings them up in new repos. <a href="/me">Edit what Dad knows and how he treats you</a>.
+        </p>
         <MemoryList initial={memory.habits} />
       </section>
 
