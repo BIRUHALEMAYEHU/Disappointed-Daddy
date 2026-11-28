@@ -55,3 +55,11 @@ export function withoutClientCacheMarkers<T>(messages: T[]): T[] {
     };
   });
 }
+
+/** True when the last message is the person speaking (new text), not just tool results inside a turn. */
+export function isNewTurn(messages: Array<{ role?: unknown; content?: unknown }>): boolean {
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "user") return false;
+  if (typeof last.content === "string") return true;
+  return Array.isArray(last.content) && last.content.some((b) => b && typeof b === "object" && (b as { type?: unknown }).type === "text");
+}

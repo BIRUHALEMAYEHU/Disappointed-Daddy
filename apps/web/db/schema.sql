@@ -180,3 +180,6 @@ create table if not exists error_events (
 );
 create index if not exists error_events_recent on error_events (created_at desc);
 alter table error_events enable row level security;
+
+-- Dad Pro from the CLI: model calls per day, counted separately from turns (a turn can make several calls).
+alter table usage_daily add column if not exists calls integer not null default 0;

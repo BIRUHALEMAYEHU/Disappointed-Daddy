@@ -295,6 +295,33 @@ async function whoami() {
   else console.log(`Signed in as ${me.login}: no Pro credit. Top up at ${serverUrl(config)}/pro, or use your own key (dad config set-key)`);
 }
 
+/** Errors that a retry can't fix (bad key, no Pro, daily limit): end the interview instead of offering to continue. */
+function isFatal(err: unknown): boolean {
+  if (err instanceof ProviderError) return [401, 403, 404].includes(err.status);
+  if (err instanceof Anthropic.APIError) return [400, 401, 402, 403, 404, 429].includes(err.status ?? 0);
+  return false;
+}
+
+/** A small "thinking" indicator on stderr, only in an interactive terminal. */
+function spinner(label: string) {
+  const tty = Boolean(process.stderr.isTTY);
+  const frames = ["|", "/", "-", "\\"];
+  let timer: NodeJS.Timeout | null = null;
+  let i = 0;
+  return {
+    start() {
+      if (!tty || timer) return;
+      timer = setInterval(() => process.stderr.write(`\r${c.dim(`${frames[i++ % frames.length]} ${label}`)}`), 120);
+    },
+    stop() {
+      if (!timer) return;
+      clearInterval(timer);
+      timer = null;
+      process.stderr.write(`\r${" ".repeat(label.length + 4)}\r`);
+    },
+  };
+}
+
 function explainError(err: unknown, provider: Provider) {
   const local = provider === "ollama";
   if (err instanceof ProviderError) {
@@ -481,31 +508,58 @@ export async function main(argv: string[], defaultVoice: Voice) {
     console.log(c.dim(`${session.snapshot.fileCount} files in ${session.snapshot.name}. Commands: /hint /skip /done /quit\n`));
 
     let started = false;
+    const spin = spinner(`${name} is thinking...`);
     const handlers = {
       onText: (d: string) => {
+        spin.stop();
         if (!started) { process.stdout.write(accent(c.bold(`${name} › `))); started = true; }
         process.stdout.write(d);
       },
       onToolUse: (kind: string, detail: string) => {
+        spin.stop();
         process.stdout.write(c.dim(`${started ? "\n" : ""}  (${name} is looking at ${kind === "commit" ? "commit " : ""}${detail})\n`));
         started = false;
+        spin.start();
       },
-      onNotice: (m: string) => console.log(c.yellow(`\n${m}`)),
+      onNotice: (m: string) => {
+        spin.stop();
+        console.log(c.yellow(`\n${m}`));
+      },
       onProgressCreated: (dir: string) =>
         console.log(c.dim(`\n  (Progress saved in ${dir}. Add it to .gitignore if you don't want it committed.)`)),
     };
 
-    const turn = async (text: string | null) => {
+    /** Runs one turn. On a temporary failure the interview keeps going and the turn can be continued. */
+    let canContinue = false;
+    const turn = async (text: string | null, resume = false): Promise<void> => {
       started = false;
-      if (text === null) await session.start(handlers);
-      else await session.send(text, handlers);
-      process.stdout.write("\n\n");
+      canContinue = false;
+      spin.start();
+      try {
+        if (resume) await session.resume(handlers);
+        else if (text === null) await session.start(handlers);
+        else await session.send(text, handlers);
+        process.stdout.write("\n\n");
+      } catch (err) {
+        spin.stop();
+        if (isFatal(err)) throw err;
+        explainError(err, provider);
+        canContinue = session.canResume;
+        console.log(
+          c.dim(canContinue ? "  Press Enter to continue where Dad left off, or type something else.\n" : "  Try again, or type /quit.\n"),
+        );
+      } finally {
+        spin.stop();
+      }
     };
 
     await turn(null);
     for (;;) {
       let input = await ask(rl, c.bold("you › "));
-      if (!input) continue;
+      if (!input) {
+        if (canContinue) await turn(null, true);
+        continue;
+      }
       if (input === "/quit" || input === "/exit") break;
       if (input === "/beg") input = "/hint";
       await turn(input);

@@ -56,3 +56,12 @@ test("snapshot cache TTL: 1 hour by default, 5 minutes or off on request", async
   assert.equal(snapshotCacheTtl({ CACHE_TTL_SYSTEM: "5m" }), "5m");
   assert.equal(snapshotCacheTtl({ CACHE_TTL_SYSTEM: "off" }), null);
 });
+
+test("a proxied call counts as a turn only when the person said something new", async () => {
+  const { isNewTurn } = await import("../lib/validate.ts");
+  assert.equal(isNewTurn([{ role: "user", content: "kickoff" }]), true);
+  assert.equal(isNewTurn([{ role: "user", content: [{ type: "text", text: "my answer" }] }]), true);
+  assert.equal(isNewTurn([{ role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "file" }] }]), false);
+  assert.equal(isNewTurn([{ role: "assistant", content: "hi" }]), false);
+  assert.equal(isNewTurn([]), false);
+});

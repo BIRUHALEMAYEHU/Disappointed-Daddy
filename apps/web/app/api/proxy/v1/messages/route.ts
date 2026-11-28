@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { after } from "next/server";
 import { supportsFallbacks, TOOLS } from "@disappointed-dad/core";
 import { isPro, userFromBearer } from "@/lib/auth";
-import { chargeUsage, incrementUsage } from "@/lib/db";
+import { chargeUsage, incrementProxyUsage } from "@/lib/db";
 import { meterSse } from "@/lib/meter";
 import { chargesCredit } from "@/lib/plans";
 import { affordableOutputTokens, costMicroUsd, promptTokens } from "@/lib/pricing";
@@ -11,12 +11,14 @@ import { interviewFromKickoff, isProMode, proModelFor } from "@/lib/routing";
 import { apiError } from "@/lib/errors";
 import { logError } from "@/lib/errorlog";
 import { snapshotCacheTtl, thinkingMismatch } from "@/lib/limits";
-import { MAX_BODY_BYTES, problemWith, withoutClientCacheMarkers } from "@/lib/validate";
+import { isNewTurn, MAX_BODY_BYTES, problemWith, withoutClientCacheMarkers } from "@/lib/validate";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
 const MAX_OUTPUT_TOKENS = 16_000;
+/** A turn may make up to 15 model calls (tool steps); the raw-call cap allows that for every turn of the day. */
+const CALLS_PER_TURN = 15;
 
 /**
  * Dad Pro: hosted model for paying accounts. Speaks the Messages API so the CLI's normal SDK works against it.
@@ -42,8 +44,9 @@ export async function POST(req: Request) {
   const problem = problemWith(body);
   if (problem) return apiError(400, "invalid_request_error", problem);
 
-  const used = await incrementUsage(user.id);
-  if (used > proDailyRequests()) {
+  // Daily limits: turns like the web (tool steps inside a turn are free), plus a generous cap on raw calls.
+  const used = await incrementProxyUsage(user.id, isNewTurn((body as { messages: Array<{ role?: unknown; content?: unknown }> }).messages));
+  if (used.turns > proDailyRequests() || used.calls > proDailyRequests() * CALLS_PER_TURN) {
     return apiError(429, "rate_limit_error", "Daily limit reached. It resets at midnight UTC. Use your own key (dad config set-key) or --local meanwhile.");
   }
 

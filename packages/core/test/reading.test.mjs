@@ -38,3 +38,26 @@ test("line ranges are 1-based, inclusive and clamped", () => {
   assert.match(sliceLines(text, { start: 4, end: 99 }), /^\[Lines 4-5 of 5\]\nd\ne\n$/);
   assert.match(sliceLines(text, { start: -3, end: 1 }), /^\[Lines 1-1 of 5\]\na\n/);
 });
+
+test("snapshot: files are fetched in parallel but used in order, and fetching stops when the budget is spent", async () => {
+  const { buildSnapshot } = await import("../dist/index.js");
+  const files = {};
+  for (let i = 0; i < 20; i++) files[`src/routes/r${String(i).padStart(2, "0")}/index.ts`] = `// file ${i}\n${"y".repeat(7000)}`;
+  const read = [];
+  const src = {
+    name: "demo",
+    listFiles: async () => Object.keys(files),
+    readFile: async (p) => {
+      read.push(p);
+      await new Promise((r) => setTimeout(r, Math.random() * 5)); // finish out of order
+      return files[p] ?? null;
+    },
+    gitSummary: async () => null,
+    showCommit: async () => null,
+  };
+  const snap = await buildSnapshot(src, { maxChars: 15_000 });
+  const order = [...snap.text.matchAll(/### (\S+)/g)].map((m) => m[1]);
+  assert.deepEqual(order, [...order].sort(), "used in the same order as listed");
+  assert.ok(order.length >= 2 && order.length <= 3);
+  assert.ok(read.length <= 6, `read ${read.length} files; should stop after the first batch`);
+});

@@ -33,15 +33,34 @@ export class GitHubSource implements RepoSource {
     this.name = repo;
   }
 
+  /** One request with a 10-second timeout, retried once on a network error or a GitHub server error (never on 4xx). */
+  private async fetchOnce(url: string, accept: string): Promise<Response> {
+    const attempt = () =>
+      fetch(url, {
+        headers: {
+          accept,
+          "user-agent": "disappointed-dad",
+          "x-github-api-version": "2022-11-28",
+          ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+    try {
+      const res = await attempt();
+      if (res.status < 500) return res;
+    } catch {
+      /* network error or timeout: retry once below */
+    }
+    await new Promise((r) => setTimeout(r, 300 + Math.floor(Math.random() * 500)));
+    try {
+      return await attempt();
+    } catch {
+      throw new Error("GitHub isn't responding. Try again in a minute.");
+    }
+  }
+
   private async api<T>(pathAndQuery: string, accept = "application/vnd.github+json"): Promise<{ data: T; res: Response } | null> {
-    const res = await fetch(`https://api.github.com/repos/${this.owner}/${this.repo}${pathAndQuery}`, {
-      headers: {
-        accept,
-        "user-agent": "disappointed-dad",
-        "x-github-api-version": "2022-11-28",
-        ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
-      },
-    });
+    const res = await this.fetchOnce(`https://api.github.com/repos/${this.owner}/${this.repo}${pathAndQuery}`, accept);
     if (res.status === 401 && this.token) {
       // An expired or revoked user token: public repos are readable without one, so retry anonymously.
       this.token = undefined;
@@ -50,10 +69,13 @@ export class GitHubSource implements RepoSource {
     }
     if (res.status === 404) return null;
     if (res.status === 403 || res.status === 429) {
+      const reset = Number(res.headers.get("x-ratelimit-reset"));
+      const mins = reset > 0 ? Math.max(1, Math.ceil((reset * 1000 - Date.now()) / 60_000)) : null;
+      const when = mins ? ` It resets in about ${mins} minute${mins === 1 ? "" : "s"}.` : " Try again in a few minutes.";
       throw new Error(
         this.tokenRejected
-          ? "GitHub rate limit reached. Sign out and sign in again on the website to use your own GitHub limit, then retry."
-          : "GitHub rate limit reached. Try again in a few minutes.",
+          ? `GitHub rate limit reached.${when} Signing out and in again on the website uses your own, higher GitHub limit.`
+          : `GitHub rate limit reached.${when}`,
       );
     }
     if (!res.ok) throw new Error(`GitHub returned an error (${res.status}). Try again in a minute.`);

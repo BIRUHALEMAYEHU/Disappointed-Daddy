@@ -33,6 +33,8 @@ const ENTRY = /(^|\/)(server|app|main|index|routes?|api|middleware|schema|models
 const SCHEMA = /(^|\/)(prisma\/schema\.prisma|.*\.sql|.*models?\.py|.*schema\.(ts|js|graphql|gql))$/i;
 
 const MAX_TREE = 500;
+/** Key files fetched at once while building a snapshot. */
+const SNAPSHOT_BATCH = 6;
 const MAX_FILE_CHARS = 8_000;
 const MAX_SNAPSHOT_CHARS = 60_000;
 /** Longest single read_file result. Longer files are read in line ranges. */
@@ -249,15 +251,20 @@ export async function buildSnapshot(source: RepoSource, opts: { maxChars?: numbe
     .sort((a, b) => score(a) - score(b))
     .slice(0, 25);
 
+  // Files are fetched a batch at a time (in parallel, a big win over GitHub) but used strictly in order, so the
+  // snapshot is byte-for-byte what a one-by-one read would build. Stops fetching once the budget is spent.
   let budget = maxChars;
   const included: string[] = [];
-  for (const f of keyFiles) {
-    if (budget <= 0) break;
-    const text = await source.readFile(f);
-    if (!text) continue;
-    const capped = capText(text, Math.min(MAX_FILE_CHARS, budget));
-    included.push(`### ${f}\n\`\`\`\n${capped}\n\`\`\``);
-    budget -= capped.length;
+  for (let i = 0; i < keyFiles.length && budget > 0; i += SNAPSHOT_BATCH) {
+    const batch = keyFiles.slice(i, i + SNAPSHOT_BATCH);
+    const texts = await Promise.all(batch.map((f) => source.readFile(f).catch(() => null)));
+    for (let j = 0; j < batch.length && budget > 0; j++) {
+      const text = texts[j];
+      if (!text) continue;
+      const capped = capText(text, Math.min(MAX_FILE_CHARS, budget));
+      included.push(`### ${batch[j]}\n\`\`\`\n${capped}\n\`\`\``);
+      budget -= capped.length;
+    }
   }
   parts.push(`## Key files\n${included.join("\n\n") || "(none found)"}`);
 

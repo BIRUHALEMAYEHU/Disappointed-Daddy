@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import {
-  InterviewSession, isProviderId, STOP, MAX_JOB_DESCRIPTION, looksLikeApiKey, looksLikeModel, parseGithubRepo, PROVIDERS, ProviderError,
+  InterviewSession, isProviderId, STOP, TurnPaused, MAX_JOB_DESCRIPTION, looksLikeApiKey, looksLikeModel, parseGithubRepo, PROVIDERS, ProviderError,
   type History, type Mode, type ProviderId, type Voice,
 } from "@disappointed-dad/core";
 import { currentUser, githubToken, isPro, isSameOrigin } from "@/lib/auth";
@@ -26,6 +26,8 @@ const MAX_BODY_BYTES = 1_500_000;
 const MAX_HISTORY = 300;
 /** Output cap per Dad Pro response (the proxy uses the same). */
 const PRO_MAX_OUTPUT = 16_000;
+/** How long one request may run model calls before pausing (Vercel stops the function at 300 s). */
+const TURN_BUDGET_MS = 230_000;
 const MODES: Mode[] = ["talk", "again", "sitdown", "topic", "job"];
 
 interface Body {
@@ -58,6 +60,8 @@ interface Body {
   sessionId?: string;
   /** The signed commit pin from the first turn's "done" event. */
   pin?: string;
+  /** Continue a turn that stopped partway (after an error or a pause), instead of sending a new message. */
+  resume?: boolean;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -76,11 +80,12 @@ function parseBody(raw: string): Body | string {
   if (!Array.isArray(b.history) || b.history.length > MAX_HISTORY) return "Invalid history.";
   if (b.message !== null && (typeof b.message !== "string" || !b.message.trim() || b.message.length > 8000)) return "Invalid message.";
   if (b.history.length === 0 && b.message !== null) return "Start the session first.";
+  if (b.resume !== undefined && (b.resume !== true || b.message !== null || b.history.length === 0)) return "Nothing to continue.";
   if (b.mode === "topic" && (typeof b.topic !== "string" || !b.topic.trim())) return "Which topic?";
   if (b.jobDescription !== undefined && (typeof b.jobDescription !== "string" || b.jobDescription.length > MAX_JOB_DESCRIPTION)) {
     return `Job descriptions can be up to ${MAX_JOB_DESCRIPTION.toLocaleString("en")} characters.`;
   }
-  if (b.mode === "job" && b.message === null && (b.jobDescription?.trim().length ?? 0) < 80) {
+  if (b.mode === "job" && b.message === null && !b.resume && (b.jobDescription?.trim().length ?? 0) < 80) {
     return "Paste the job description (at least a few lines) so Dad knows what you're preparing for.";
   }
   if (b.tier !== undefined && b.tier !== "free") return "Invalid tier.";
@@ -109,6 +114,8 @@ export async function POST(req: Request) {
   const raw = await req.text();
   const body = parseBody(raw);
   if (typeof body === "string") return Response.json({ error: body }, { status: 400 });
+  /** The very first request of an interview (not a resumed one). */
+  const first = body.message === null && !body.resume;
 
   // Who pays for this turn: the user's own key, the free tier (Google's free Gemini API), or Pro (our key).
   const ownKey = body.apiKey?.trim();
@@ -116,9 +123,9 @@ export async function POST(req: Request) {
   const byokProvider: ProviderId = free ? "gemini" : body.provider ?? "anthropic";
   if (free) {
     // Every rule is checked on every turn: region, account age, accepted terms, daily limits.
-    const status = await freeStatusFor(user, req, body.message === null);
+    const status = await freeStatusFor(user, req, first);
     if (!status.ok) return Response.json({ error: status.message, freeBlock: status.block }, { status: status.block === "terms_not_accepted" ? 403 : 429 });
-    await recordFreeUse(user.id, body.message === null);
+    await recordFreeUse(user.id, first);
   } else {
     if (!ownKey && !isPro(user)) return Response.json({ error: PRO_REQUIRED, needKey: true }, { status: 402 });
     const limit = ownKey ? byokDailyRequests() : proDailyRequests();
@@ -162,21 +169,29 @@ export async function POST(req: Request) {
           clientGone = true;
         }
       };
+      let session: InterviewSession | null = null;
+      let pinnedSha: string | null = null;
       try {
         // Later turns read the same commit as the first one (see lib/pin.ts).
-        const pinned = body.message === null ? null : readPin(body.pin, user.id, `${owner}/${repo}`);
+        const pinned = first ? null : readPin(body.pin, user.id, `${owner}/${repo}`);
         const { source, snapshot } = await loadRepo(user.id, owner, repo, await githubToken(), pinned);
-        if (source.tokenRejected && body.message === null) {
+        if (source.tokenRejected && first) {
           emit({ type: "notice", message: "Your GitHub sign-in has expired, so Dad is reading this public repo without it. Sign out and back in on the home page to refresh it." });
         }
-        const session = await InterviewSession.create({
+        pinnedSha = source.sha;
+        session = await InterviewSession.create({
           source,
           snapshot,
           progressStore: new DbProgressStore(user.id, `${owner}/${repo}`.toLowerCase()),
           memoryStore: new DbMemoryStore(user.id),
           // Only needed to write the kickoff, so only looked up on the first turn.
-          otherProjectsWeak: body.message === null ? await otherProjectsWeak(user.id, `${owner}/${repo}`.toLowerCase()).catch(() => []) : [],
-          preferences: body.message === null ? prefsToPrompt(normalizePrefs(await loadPrefs(user.id).catch(() => null))) || undefined : undefined,
+          // Both only feed the kickoff, so they're only looked up (together) on the first turn.
+          ...(first
+            ? await Promise.all([
+                otherProjectsWeak(user.id, `${owner}/${repo}`.toLowerCase()).catch(() => []),
+                loadPrefs(user.id).catch(() => null),
+              ]).then(([weak, prefs]) => ({ otherProjectsWeak: weak, preferences: prefsToPrompt(normalizePrefs(prefs)) || undefined }))
+            : {}),
           history: body.history,
           mode: body.mode,
           voice: body.voice,
@@ -191,6 +206,8 @@ export async function POST(req: Request) {
               ? { provider: "openai-compatible" as const, providerId: byokProvider, apiKey: ownKey, model: body.model?.trim() || undefined }
               : { provider: "anthropic" as const, apiKey: ownKey ?? env("ANTHROPIC_API_KEY"), model: ownKey ? body.model?.trim() || undefined : proModel }),
           signal: abort.signal,
+          // Pause well before Vercel's 300-second limit so a long turn can be continued instead of killed.
+          deadline: Date.now() + TURN_BUDGET_MS,
           thinkingMismatch: thinkingMismatch(),
           snapshotCacheTtl: snapshotCacheTtl(),
           // Pro: each response is capped (and, for prepaid credit, capped by what the balance can pay for).
@@ -220,7 +237,8 @@ export async function POST(req: Request) {
             : undefined,
           onStopped: () => emit({ type: "notice", message: "You're out of Dad Pro credit, so Dad stopped here. Top up at /pro to continue, or add your own API key." }),
         };
-        if (body.message === null) await session.start(handlers);
+        if (body.resume) await session.resume(handlers);
+        else if (body.message === null) await session.start(handlers);
         else await session.send(body.message, handlers);
         await history({ turn: true });
         emit({ type: "done", history: session.history, pin: makePin(user.id, `${owner}/${repo}`, source.sha) });
@@ -244,6 +262,7 @@ export async function POST(req: Request) {
           : "Something went wrong.";
         // Log problems on our side (not bad keys, limits or out-of-credit) for the admin page. No conversation content.
         const ours =
+          !(err instanceof TurnPaused) &&
           !(err instanceof ProviderError && [401, 403, 404, 429].includes(err.status)) &&
           !(err instanceof Anthropic.AuthenticationError && ownKey) &&
           !(err instanceof Anthropic.RateLimitError) &&
@@ -252,7 +271,14 @@ export async function POST(req: Request) {
           const detail = err instanceof Error ? `${err.constructor.name}: ${err.message}` : String(err);
           await logError({ source: "server", route: `/api/interview (${free ? "free" : ownKey ? byokProvider : "pro"})`, message: detail, userId: user.id });
         }
-        emit({ type: "error", message });
+        // If the turn stopped partway with a valid history, hand it back so the browser can continue it without
+        // paying again for what was already done.
+        const canContinue = session?.canResume && pinnedSha !== null;
+        emit({
+          type: "error",
+          message,
+          ...(canContinue ? { resumable: true, history: session!.history, pin: makePin(user.id, `${owner}/${repo}`, pinnedSha!) } : {}),
+        });
       } finally {
         if (!clientGone) {
           try {

@@ -210,6 +210,8 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   const [comment, setComment] = useState("");
   const [feedbackSent, setFeedbackSent] = useState(false);
   const [adjusted, setAdjusted] = useState("");
+  /** A turn stopped partway and can be continued without repeating (or re-paying for) what was done. */
+  const [canContinue, setCanContinue] = useState(false);
   /** Groups this interview's verdicts in the dashboard history. A new one per "Start". */
   const sessionId = useRef<string>("");
   /** Signed commit pin from the server, so every turn reads the same code. */
@@ -276,8 +278,9 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   }
 
   /** Sends one turn and streams the reply into the chat. */
-  async function turn(message: string | null) {
+  async function turn(message: string | null, resume = false) {
     setBusy(true);
+    setCanContinue(false);
     if (message !== null) setLines((l) => [...l, { who: "you", text: message }]);
     let dadIndex = -1;
     const append = (delta: string) =>
@@ -298,7 +301,8 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           repo, mode, voice, topic: topic || undefined, hard,
-          jobDescription: mode === "job" && message === null ? jobDescription : undefined, history: history.current, message, sessionId: sessionId.current || undefined, pin: pin.current || undefined,
+          jobDescription: mode === "job" && message === null && !resume ? jobDescription : undefined, history: history.current, message,
+          ...(resume ? { resume: true } : {}), sessionId: sessionId.current || undefined, pin: pin.current || undefined,
           ...(tier === "free"
             ? { tier: "free" }
             : tier === "pro"
@@ -325,12 +329,20 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
           const raw = buffer.slice(0, nl);
           buffer = buffer.slice(nl + 1);
           if (!raw.trim()) continue;
-          const e = JSON.parse(raw) as { type: string; delta?: string; kind?: string; detail?: string; message?: string; history?: unknown[]; balanceMicroUsd?: number; pin?: string };
+          const e = JSON.parse(raw) as { type: string; delta?: string; kind?: string; detail?: string; message?: string; history?: unknown[]; balanceMicroUsd?: number; pin?: string; resumable?: boolean };
           if (e.type === "credit" && typeof e.balanceMicroUsd === "number") setCreditMicro(e.balanceMicroUsd);
           if (e.type === "text") append(e.delta ?? "");
           else if (e.type === "tool") add({ who: "tool", text: `${name} is looking at ${e.kind === "commit" ? "commit " : ""}${e.detail}` });
           else if (e.type === "notice") add({ who: "notice", text: e.message ?? "" });
-          else if (e.type === "error") add({ who: "error", text: e.message ?? "Something went wrong." });
+          else if (e.type === "error") {
+            add({ who: "error", text: e.message ?? "Something went wrong." });
+            // The turn stopped partway: keep what was already done and offer to continue from there.
+            if (e.resumable && Array.isArray(e.history)) {
+              history.current = e.history;
+              if (typeof e.pin === "string") pin.current = e.pin;
+              setCanContinue(true);
+            }
+          }
           else if (e.type === "done" && e.history) {
             history.current = e.history;
             if (typeof e.pin === "string") pin.current = e.pin;
@@ -615,6 +627,11 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
             <button type="button" className="chip" disabled={busy} onClick={() => send("/hint")}>{voice === "daddy" ? "Beg" : "Hint"}</button>
             <button type="button" className="chip" disabled={busy} onClick={() => send("/skip")}>Skip</button>
             <button type="button" className="chip" disabled={busy} onClick={() => send("/done")}>Done</button>
+            {canContinue && (
+              <button type="button" className="btn" disabled={busy} onClick={() => turn(null, true)} title="Pick up where Dad left off, without paying again for what he already did">
+                Continue
+              </button>
+            )}
           </div>
         </form>
       </div>

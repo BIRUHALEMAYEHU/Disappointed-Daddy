@@ -425,3 +425,16 @@ export async function adminStats() {
   ]);
   return { users, interviews, tiers, money, realism, questions, comments, errors, errorCount };
 }
+
+/**
+ * Counts one proxied model call for the daily limits. Only calls that answer a new user message count as a turn
+ * (tool steps inside a turn don't), matching how the web counts; every call counts toward a separate, larger cap.
+ */
+export async function incrementProxyUsage(userId: number, isTurn: boolean): Promise<{ turns: number; calls: number }> {
+  const t = isTurn ? 1 : 0;
+  const [row] = await db()<{ turns: number; calls: number }[]>`
+    insert into usage_daily (user_id, day, requests, calls) values (${userId}, (now() at time zone 'utc')::date, ${t}, 1)
+    on conflict (user_id, day) do update set requests = usage_daily.requests + ${t}, calls = usage_daily.calls + 1
+    returning requests as turns, calls`;
+  return row;
+}

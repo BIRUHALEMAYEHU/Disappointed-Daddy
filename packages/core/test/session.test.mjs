@@ -142,3 +142,31 @@ test("re-reading the same unchanged file returns a short note instead of the tex
   assert.equal(results[0], "export const a = 1;");
   assert.match(results[1], /Already shown earlier/);
 });
+
+test("a turn past its deadline pauses before the next model call, and resume() finishes it without repeating work", async () => {
+  const files = { "a.ts": "export const a = 1;" };
+  const readable = { ...source, readFile: async (p) => files[p] ?? null };
+  fakeApi([
+    { blocks: [{ type: "tool_use", id: "t1", name: "read_file", input: { path: "a.ts" } }], stop: "tool_use" },
+    { blocks: [{ type: "text", text: "Now tell me why." }], stop: "end_turn" },
+  ]);
+  const { TurnPaused } = await import("../dist/index.js");
+  const s = await session({ source: readable, deadline: Date.now() - 1 });
+  await assert.rejects(s.start(handlers()), (e) => e instanceof TurnPaused);
+  assert.equal(requests.length, 1, "paused before the second call");
+  assert.equal(s.canResume, true);
+
+  // Continue in a fresh session from the saved history, as the web does on the next request.
+  const s2 = await session({ source: readable, history: s.history });
+  await s2.resume(handlers());
+  assert.equal(requests.length, 2, "only the remaining call is made");
+  assert.equal(s2.history.at(-1).role, "assistant");
+  assert.equal(s2.canResume, false);
+});
+
+test("resume refuses when there is nothing to continue", async () => {
+  fakeApi([{ blocks: [{ type: "text", text: "Hi" }], stop: "end_turn" }]);
+  const s = await session();
+  await s.start(handlers());
+  await assert.rejects(s.resume(handlers()), /nothing to continue/i);
+});

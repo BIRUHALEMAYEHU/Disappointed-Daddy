@@ -81,6 +81,19 @@ export interface SessionOptions {
    * answers, which otherwise make the next message re-send the whole repo at full price. null = no marker.
    */
   snapshotCacheTtl?: "1h" | "5m" | null;
+  /**
+   * Time (epoch ms) after which the turn pauses before its next model call instead of continuing, so a host with a
+   * hard time limit (Vercel: 300 s) never kills a turn halfway. The turn can then be continued with resume().
+   */
+  deadline?: number;
+}
+
+/** Thrown when a turn pauses at the deadline. The history is valid; call resume() to continue the turn. */
+export class TurnPaused extends Error {
+  constructor() {
+    super("This turn is taking a while. Continue it to pick up where Dad left off.");
+    this.name = "TurnPaused";
+  }
 }
 
 /** Returned by onUsage to stop the turn after this response, e.g. when prepaid credit has run out. */
@@ -247,8 +260,10 @@ export class InterviewSession {
 
     // Local models usually have much smaller context windows, so send a smaller snapshot.
     const snapshot = opts.snapshot ?? (await buildSnapshot(source, { maxChars: local ? 20_000 : undefined }));
-    const progress = await store.load();
-    const memory = opts.memoryStore ? await opts.memoryStore.load().catch(() => null) : null;
+    const [progress, memory] = await Promise.all([
+      store.load(),
+      opts.memoryStore ? opts.memoryStore.load().catch(() => null) : Promise.resolve(null),
+    ]);
     return new InterviewSession(opts, client, source, store, snapshot, progress, [...(opts.history ?? [])], memory);
   }
 
@@ -266,8 +281,36 @@ export class InterviewSession {
   async send(text: string, h: SessionHandlers): Promise<void> {
     const startLength = this.messages.length;
     this.messages.push({ role: "user", content: text });
+    return this.run(h, startLength);
+  }
 
+  /** True when the last turn stopped partway (an error or a pause) and can be continued with resume(). */
+  get canResume(): boolean {
+    return this.messages.length > 0 && this.messages[this.messages.length - 1].role === "user";
+  }
+
+  /**
+   * Continues a turn that stopped partway, without sending anything new: whatever was already paid for (answers,
+   * tool results) is kept, and only the rest is run.
+   */
+  async resume(h: SessionHandlers): Promise<void> {
+    if (!this.canResume) throw new Error("There's nothing to continue.");
+    // On a refusal, drop back to before the user's last own message, as send() would.
+    let startLength = this.messages.length - 1;
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      const own = m.role === "user" && (typeof m.content === "string" || m.content.some((b) => b.type === "text"));
+      if (own) {
+        startLength = i;
+        break;
+      }
+    }
+    return this.run(h, startLength);
+  }
+
+  private async run(h: SessionHandlers, startLength: number): Promise<void> {
     for (let step = 0; step < 15; step++) {
+      if (step > 0 && this.opts.deadline && Date.now() > this.opts.deadline) throw new TurnPaused();
       const stream = this.createStream();
       stream.on("text", (delta: string) => h.onText(delta));
       let message: Anthropic.Beta.BetaMessage;
