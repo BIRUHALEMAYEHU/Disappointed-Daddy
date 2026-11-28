@@ -57,6 +57,8 @@ export interface SessionOptions {
   /** Dad Pro model routing (hosted only): "auto" (default), "max" or "economy". */
   proMode?: "auto" | "max" | "economy";
   topic?: string;
+  /** Job prep mode: the job posting to prepare for. */
+  jobDescription?: string;
   hard?: boolean;
   endless?: boolean;
   model?: string;
@@ -175,6 +177,7 @@ export class InterviewSession {
     this.kickoff = buildKickoff({
       mode: opts.mode,
       topic: opts.topic,
+      jobDescription: opts.jobDescription,
       hard: opts.hard,
       endless: opts.endless,
       progressSummary: summarizeProgress(progress),

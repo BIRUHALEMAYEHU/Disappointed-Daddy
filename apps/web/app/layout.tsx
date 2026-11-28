@@ -185,6 +185,13 @@ main:has(.interview) { max-width: 1180px; }
 .scale .chip { padding: 5px 0; flex: 1; justify-content: center; }
 .scale-l { display: flex; justify-content: space-between; font-size: 0.75rem; }
 
+/* ---------- legal pages ---------- */
+main:has(.legal) { max-width: 880px; }
+.legal h1 { font-size: clamp(2.2rem, 5vw, 3.2rem); margin-bottom: 8px; }
+.legal h2 { font-size: 1.35rem; margin: 36px 0 10px; }
+.legal .spec { min-width: 560px; font-size: 0.9rem; }
+.legal .spec tbody th { width: 30%; font-weight: 600; }
+
 /* ---------- your dad (settings) ---------- */
 .pref-row { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 8px 16px; align-items: center; }
 .pref-row .label { margin: 0; }
@@ -292,6 +299,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <footer className="footer">
           <div className="footer-in">
             <span>Disappointed Dad 0.1, MIT licensed</span>
+            <a href="/privacy">Privacy</a>
+            <a href="/terms">Terms</a>
             <a href="https://www.npmjs.com/package/disappointed-dad">npm package</a>
             <a href="https://marketplace.visualstudio.com/items?itemName=dissappointeddaddy.disappointed-dad-vscode">VS Code extension</a>
           </div>

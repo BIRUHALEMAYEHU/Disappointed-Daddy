@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import {
-  InterviewSession, isProviderId, looksLikeApiKey, looksLikeModel, parseGithubRepo, PROVIDERS, ProviderError,
+  InterviewSession, isProviderId, MAX_JOB_DESCRIPTION, looksLikeApiKey, looksLikeModel, parseGithubRepo, PROVIDERS, ProviderError,
   type History, type Mode, type ProviderId, type Voice,
 } from "@disappointed-dad/core";
 import { currentUser, githubToken, isPro, isSameOrigin } from "@/lib/auth";
@@ -15,6 +15,7 @@ import { DbMemoryStore, DbProgressStore, loadRepo, otherProjectsWeak } from "@/l
 import { freeModels } from "@/lib/free";
 import { isProMode, proModelFor, type ProMode } from "@/lib/routing";
 import { freeStatusFor } from "@/lib/free-server";
+import { logError } from "@/lib/errorlog";
 import { recordFreeUse } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -22,13 +23,15 @@ export const maxDuration = 300;
 
 const MAX_BODY_BYTES = 1_500_000;
 const MAX_HISTORY = 300;
-const MODES: Mode[] = ["talk", "again", "sitdown", "topic"];
+const MODES: Mode[] = ["talk", "again", "sitdown", "topic", "job"];
 
 interface Body {
   repo: string;
   mode: Mode;
   voice: Voice;
   topic?: string;
+  /** Job prep: the pasted job description (only needed on the first turn). */
+  jobDescription?: string;
   hard?: boolean;
   endless?: boolean;
   /** Conversation so far, held by the browser. Empty on the first turn. */
@@ -69,6 +72,12 @@ function parseBody(raw: string): Body | string {
   if (b.message !== null && (typeof b.message !== "string" || !b.message.trim() || b.message.length > 8000)) return "Invalid message.";
   if (b.history.length === 0 && b.message !== null) return "Start the session first.";
   if (b.mode === "topic" && (typeof b.topic !== "string" || !b.topic.trim())) return "Which topic?";
+  if (b.jobDescription !== undefined && (typeof b.jobDescription !== "string" || b.jobDescription.length > MAX_JOB_DESCRIPTION)) {
+    return `Job descriptions can be up to ${MAX_JOB_DESCRIPTION.toLocaleString("en")} characters.`;
+  }
+  if (b.mode === "job" && b.message === null && (b.jobDescription?.trim().length ?? 0) < 80) {
+    return "Paste the job description (at least a few lines) so Dad knows what you're preparing for.";
+  }
   if (b.tier !== undefined && b.tier !== "free") return "Invalid tier.";
   if (b.proMode !== undefined && !isProMode(b.proMode)) return "Invalid Pro mode.";
   if (b.sessionId !== undefined && (typeof b.sessionId !== "string" || !UUID.test(b.sessionId))) return "Invalid session.";
@@ -147,6 +156,7 @@ export async function POST(req: Request) {
           mode: body.mode,
           voice: body.voice,
           topic: body.topic,
+          jobDescription: body.jobDescription?.trim(),
           hard: body.hard,
           endless: body.endless,
           // Free: Gemini free API. Own key: the provider the user chose. Otherwise Pro on our Anthropic key.
@@ -200,6 +210,17 @@ export async function POST(req: Request) {
           : err instanceof Anthropic.APIError ? "The AI had a problem. Try again."
           : err instanceof Error && !(err instanceof Anthropic.AnthropicError) ? err.message
           : "Something went wrong.";
+        // Log problems on our side (not bad keys, limits or out-of-credit) for the admin page. No conversation content.
+        const ours =
+          !(err instanceof OutOfCredit) &&
+          !(err instanceof ProviderError && [401, 403, 404, 429].includes(err.status)) &&
+          !(err instanceof Anthropic.AuthenticationError && ownKey) &&
+          !(err instanceof Anthropic.RateLimitError) &&
+          !(err instanceof Anthropic.PermissionDeniedError);
+        if (ours) {
+          const detail = err instanceof Error ? `${err.constructor.name}: ${err.message}` : String(err);
+          await logError({ source: "server", route: `/api/interview (${free ? "free" : ownKey ? byokProvider : "pro"})`, message: detail, userId: user.id });
+        }
         emit({ type: "error", message });
       } finally {
         controller.close();

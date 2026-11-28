@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import readline from "node:readline/promises";
 import Anthropic from "@anthropic-ai/sdk";
 import {
-  DEFAULT_SERVER_URL, dueDate, dueTopics, emptyMemory, FileMemoryStore, InterviewSession, isProviderId, looksLikeApiKey, looksLikeModel, PROVIDERS, ProviderError, loadProgress, loadProjectConfig, loadUserConfig, saveUserConfig, userConfigPath,
+  DEFAULT_SERVER_URL, MAX_JOB_DESCRIPTION, dueDate, dueTopics, emptyMemory, FileMemoryStore, InterviewSession, isProviderId, looksLikeApiKey, looksLikeModel, PROVIDERS, ProviderError, loadProgress, loadProjectConfig, loadUserConfig, saveUserConfig, userConfigPath,
   type Mode, type Progress, type Provider, type ProviderId, type UserConfig, type Voice,
 } from "@disappointed-dad/core";
 
@@ -25,6 +26,7 @@ Run inside the project you want to be grilled on.
   dad again             Redo the topics you got wrong before ("We've been over this.")
   dad sitdown           Strict 5-question mock interview, scored /10
   dad topic <name>      Only one area, e.g. dad topic auth
+  dad job <file>        Prepare for a specific job: save the posting as a text file, e.g. dad job posting.txt
   dad reportcard        Your grades so far, and what's due for review
   dad memory            What Dad remembers about you across projects (dad memory forget to wipe it)
   dad proud             See if Dad is proud of you yet
@@ -404,7 +406,7 @@ export async function main(argv: string[], defaultVoice: Voice) {
       return;
     }
 
-    const modes: Record<string, Mode> = { talk: "talk", again: "again", sitdown: "sitdown", topic: "topic" };
+    const modes: Record<string, Mode> = { talk: "talk", again: "again", sitdown: "sitdown", topic: "topic", job: "job" };
     const mode = modes[p.command];
     if (!mode) {
       console.log(`Unknown command "${p.command}". "Did you even read the help?"\n${HELP}`);
@@ -413,6 +415,28 @@ export async function main(argv: string[], defaultVoice: Voice) {
     if (mode === "topic" && !p.rest.length) {
       console.log("Which topic? e.g. dad topic auth");
       return;
+    }
+    let jobDescription: string | undefined;
+    if (mode === "job") {
+      const file = p.rest.join(" ");
+      if (!file) {
+        console.log("Save the job posting as a text file, then: dad job posting.txt");
+        return;
+      }
+      try {
+        jobDescription = fs.readFileSync(file, "utf8").trim();
+      } catch {
+        console.log(`Couldn't read "${file}". Save the job posting as a text file and pass its path.`);
+        return;
+      }
+      if (jobDescription.length < 80) {
+        console.log("That job description is very short. Paste the whole posting into the file.");
+        return;
+      }
+      if (jobDescription.length > MAX_JOB_DESCRIPTION) {
+        console.log(c.dim(`The posting is long; Dad reads the first ${MAX_JOB_DESCRIPTION.toLocaleString("en")} characters.`));
+        jobDescription = jobDescription.slice(0, MAX_JOB_DESCRIPTION);
+      }
     }
 
     const config = loadUserConfig();
@@ -446,7 +470,8 @@ export async function main(argv: string[], defaultVoice: Voice) {
       proMode: p.proMode,
       mode,
       voice,
-      topic: p.rest.join(" ") || undefined,
+      topic: mode === "topic" ? p.rest.join(" ") : undefined,
+      jobDescription,
       hard: p.hard,
       endless: p.endless,
       providerId: byokId,

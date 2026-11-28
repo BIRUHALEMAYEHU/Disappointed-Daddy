@@ -8,6 +8,7 @@ import { costMicroUsd, priceFor } from "@/lib/pricing";
 import { appUrl, env, PRO_REQUIRED, proDailyRequests } from "@/lib/env";
 import { interviewFromKickoff, isProMode, proModelFor } from "@/lib/routing";
 import { apiError } from "@/lib/errors";
+import { logError } from "@/lib/errorlog";
 import { MAX_BODY_BYTES, problemWith } from "@/lib/validate";
 
 export const runtime = "nodejs";
@@ -92,7 +93,10 @@ export async function POST(req: Request) {
   } catch (err) {
     if (err instanceof Anthropic.RateLimitError) return apiError(429, "rate_limit_error", "Dad is busy right now. Try again in a minute.");
     if (err instanceof Anthropic.BadRequestError) return apiError(400, "invalid_request_error", err.message);
-    if (err instanceof Anthropic.APIError) return apiError(502, "api_error", "Upstream model error. Try again.");
+    if (err instanceof Anthropic.APIError) {
+      await logError({ source: "server", route: "/api/proxy", message: `APIError ${err.status}: ${err.message}`, userId: user.id });
+      return apiError(502, "api_error", "Upstream model error. Try again.");
+    }
     throw err;
   }
 }

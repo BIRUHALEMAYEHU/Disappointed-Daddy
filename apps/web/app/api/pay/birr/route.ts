@@ -4,6 +4,7 @@ import {
 } from "@/lib/birr";
 import { birrReferenceUsed, grantBirrPayment, recentPaymentAttempts, recordPaymentAttempt } from "@/lib/db";
 import { proSource } from "@/lib/plans";
+import { logError } from "@/lib/errorlog";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -66,6 +67,7 @@ export async function POST(req: Request) {
     if (outcome.status === 429) return fail("The payment checker is busy. Try again in a minute.", 503);
     // 401/403 (our key) and 402 (out of verify.et credits) are our problem, not the user's.
     console.error(`verify.et error ${outcome.status}`); // no reference or user data in logs
+    await logError({ source: "server", route: "/api/pay/birr", message: `verify.et error ${outcome.status}`, userId: user.id });
     return fail("Payment checking is temporarily unavailable. Your payment is safe; please try again later.", 503);
   }
 

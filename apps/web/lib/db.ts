@@ -387,3 +387,38 @@ export async function forgetEverything(userId: number): Promise<void> {
     await sql`update users set memory = null, dad_prefs = null where id = ${userId}`;
   });
 }
+
+// ---------- admin ----------
+
+export async function adminStats() {
+  const sql = db();
+  const [[users], [interviews], tiers, [money], realism, questions, comments, errors, [errorCount]] = await Promise.all([
+    sql`select count(*)::int as total,
+          count(*) filter (where created_at > now() - interval '7 days')::int as "new7d",
+          count(*) filter (where created_at > now() - interval '1 day')::int as "new1d"
+        from users`,
+    sql`select count(*)::int as total,
+          count(*) filter (where started_at > now() - interval '1 day')::int as "today",
+          count(*) filter (where started_at > now() - interval '7 days')::int as "week",
+          count(distinct user_id) filter (where started_at > now() - interval '7 days')::int as "activeUsers7d"
+        from web_sessions where turns > 0`,
+    sql`select split_part(tier, ':', 1) as tier, count(*)::int as n
+        from web_sessions where turns > 0 and started_at > now() - interval '7 days' group by 1 order by 2 desc`,
+    sql`select coalesce(sum(amount), 0)::float8 as "birrTotal", count(*)::int as payments,
+          coalesce(sum(amount) filter (where verified_at > now() - interval '30 days'), 0)::float8 as "birr30d"
+        from birr_payments`,
+    sql`select prompt_version as "promptVersion", round(avg(rating)::numeric, 2)::float8 as avg, count(*)::int as n
+        from feedback where kind = 'session' group by 1 order by 1 desc`,
+    sql`select prompt_version as "promptVersion", count(*) filter (where rating = 1)::int as good,
+          count(*) filter (where rating = -1)::int as bad
+        from feedback where kind = 'question' group by 1 order by 1 desc`,
+    sql`select f.rating, f.mode, f.tier, f.comment, f.created_at as "createdAt", u.login
+        from feedback f join users u on u.id = f.user_id
+        where f.kind = 'session' and f.comment is not null order by f.created_at desc limit 20`,
+    sql`select e.source, e.route, e.message, e.digest, e.created_at as "createdAt", u.login
+        from error_events e left join users u on u.id = e.user_id order by e.created_at desc limit 40`,
+    sql`select count(*) filter (where created_at > now() - interval '1 day')::int as "day",
+          count(*) filter (where created_at > now() - interval '7 days')::int as "week" from error_events`,
+  ]);
+  return { users, interviews, tiers, money, realism, questions, comments, errors, errorCount };
+}

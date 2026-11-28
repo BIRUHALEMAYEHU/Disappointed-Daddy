@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-type Mode = "talk" | "again" | "sitdown" | "topic";
+type Mode = "talk" | "again" | "sitdown" | "topic" | "job";
+const MAX_JOB = 8000;
 type Voice = "dad" | "daddy";
 type Line = { who: "dad" | "you" | "tool" | "notice" | "error"; text: string };
 type Topic = { status: "solid" | "partial" | "weak"; notes: string; lastAsked: string };
@@ -13,6 +14,7 @@ const MODES: { value: Mode; label: string; hint: string }[] = [
   { value: "again", label: "Again", hint: "Redo what you got wrong. “We've been over this.”" },
   { value: "sitdown", label: "Sit-down", hint: "Strict 5-question mock interview, scored /10." },
   { value: "topic", label: "One topic", hint: "Just one area, like auth or the database." },
+  { value: "job", label: "Job prep", hint: "Paste a job posting. Dad maps it to your repo and interviews you for that role." },
 ];
 const GRADE = { solid: "A", partial: "C", weak: "D-" } as const;
 
@@ -187,6 +189,7 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   const preset = PROVIDERS.find((p) => p.id === provider)!;
   const [mode, setMode] = useState<Mode>("talk");
   const [topic, setTopic] = useState("");
+  const [jobDescription, setJobDescription] = useState("");
   const [hard, setHard] = useState(false);
   const [voice, setVoice] = useState<Voice>("dad");
   const [started, setStarted] = useState(false);
@@ -292,7 +295,8 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          repo, mode, voice, topic: topic || undefined, hard, history: history.current, message, sessionId: sessionId.current || undefined,
+          repo, mode, voice, topic: topic || undefined, hard,
+          jobDescription: mode === "job" && message === null ? jobDescription : undefined, history: history.current, message, sessionId: sessionId.current || undefined,
           ...(tier === "free"
             ? { tier: "free" }
             : tier === "pro"
@@ -417,6 +421,22 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
           </div>
           <p className="muted small">{MODES.find((m) => m.value === mode)?.hint}</p>
           {mode === "topic" && <input className="field" required placeholder="e.g. auth, database, caching" value={topic} onChange={(e) => setTopic(e.target.value)} />}
+          {mode === "job" && (
+            <label>
+              <span className="label">Job description</span>
+              <textarea
+                className="field"
+                rows={8}
+                required
+                minLength={80}
+                maxLength={MAX_JOB}
+                placeholder="Paste the whole posting: responsibilities, requirements, nice-to-haves."
+                value={jobDescription}
+                onChange={(e) => setJobDescription(e.target.value)}
+              />
+              <span className="muted small">{jobDescription.length.toLocaleString("en")}/{MAX_JOB.toLocaleString("en")}. Used for this interview only and never saved on our servers.</span>
+            </label>
+          )}
           <label className="check"><input type="checkbox" checked={hard} onChange={(e) => setHard(e.target.checked)} /> Hard mode (more twists, no easy questions)</label>
           <span className="label">How should Dad think?</span>
           <div className="modes">

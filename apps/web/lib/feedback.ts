@@ -1,7 +1,7 @@
 /** Validation for feedback ratings. Pure, so it's easy to test. */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MODES = new Set(["talk", "again", "sitdown", "topic"]);
+const MODES = new Set(["talk", "again", "sitdown", "topic", "job"]);
 const TIERS = new Set(["free", "key", "pro"]);
 
 export interface ParsedFeedback {

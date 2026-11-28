@@ -9,6 +9,13 @@ import { useEffect } from "react";
 export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
     console.error(error);
+    // Report the crash (message, page and digest only) so it shows up on the admin page.
+    fetch("/api/errors", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: String(error.message ?? ""), digest: error.digest ?? null, path: window.location.pathname }),
+      keepalive: true,
+    }).catch(() => undefined);
   }, [error]);
 
   return (

@@ -11,7 +11,7 @@ import { DbMemoryStore } from "@/lib/interview";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard" };
 
-const MODE_LABEL: Record<string, string> = { talk: "Talk", again: "Again", sitdown: "Sit-down", topic: "One topic" };
+const MODE_LABEL: Record<string, string> = { talk: "Talk", again: "Again", sitdown: "Sit-down", topic: "One topic", job: "Job prep" };
 
 const day = (d: Date) => new Date(d).toISOString().slice(0, 10);
 const dollars = (micro: number) => `$${(Math.floor(Math.max(micro, 0) / 10_000) / 100).toFixed(2)}`;

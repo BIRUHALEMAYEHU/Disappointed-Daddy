@@ -167,3 +167,16 @@ alter table feedback enable row level security;
 
 -- The user's own settings for how Dad runs their interviews (strictness, hints, humour, length, target level, notes).
 alter table users add column if not exists dad_prefs jsonb;
+
+-- Error log for the admin page. Only where and what went wrong, never message contents or code.
+create table if not exists error_events (
+  id          bigserial primary key,
+  source      text not null check (source in ('server', 'client')),
+  route       text not null,
+  message     text not null,
+  digest      text,
+  user_id     bigint references users(id) on delete set null,
+  created_at  timestamptz not null default now()
+);
+create index if not exists error_events_recent on error_events (created_at desc);
+alter table error_events enable row level security;

@@ -40,7 +40,12 @@ export function meterSse(
   const finish = async () => {
     if (finished) return;
     finished = true;
-    await onDone(usage, model).catch((err) => console.error("usage metering failed", err instanceof Error ? err.message : err));
+    await onDone(usage, model).catch((err) => {
+      console.error("usage metering failed", err instanceof Error ? err.message : err);
+      void import("./errorlog").then(({ logError }) =>
+        logError({ source: "server", route: "metering", message: err instanceof Error ? err.message : String(err) }),
+      );
+    });
   };
 
   return new ReadableStream<Uint8Array>({
