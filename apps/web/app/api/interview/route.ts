@@ -1,17 +1,17 @@
 import Anthropic from "@anthropic-ai/sdk";
 import {
-  InterviewSession, isProviderId, MAX_JOB_DESCRIPTION, looksLikeApiKey, looksLikeModel, parseGithubRepo, PROVIDERS, ProviderError,
+  InterviewSession, isProviderId, STOP, MAX_JOB_DESCRIPTION, looksLikeApiKey, looksLikeModel, parseGithubRepo, PROVIDERS, ProviderError,
   type History, type Mode, type ProviderId, type Voice,
 } from "@disappointed-dad/core";
 import { currentUser, githubToken, isPro, isSameOrigin } from "@/lib/auth";
 import { chargeUsage, incrementUsage, loadPrefs, saveSessionEvent, type SessionKey } from "@/lib/db";
 import { normalizePrefs, prefsToPrompt } from "@/lib/prefs";
 import { chargesCredit } from "@/lib/plans";
-import { costMicroUsd } from "@/lib/pricing";
+import { affordableOutputTokens, costMicroUsd, promptTokens } from "@/lib/pricing";
 
-class OutOfCredit extends Error {}
 import { byokDailyRequests, env, PRO_REQUIRED, proDailyRequests } from "@/lib/env";
 import { DbMemoryStore, DbProgressStore, loadRepo, otherProjectsWeak } from "@/lib/interview";
+import { thinkingMismatch } from "@/lib/limits";
 import { freeModels } from "@/lib/free";
 import { isProMode, proModelFor, type ProMode } from "@/lib/routing";
 import { freeStatusFor } from "@/lib/free-server";
@@ -23,6 +23,8 @@ export const maxDuration = 300;
 
 const MAX_BODY_BYTES = 1_500_000;
 const MAX_HISTORY = 300;
+/** Output cap per Dad Pro response (the proxy uses the same). */
+const PRO_MAX_OUTPUT = 16_000;
 const MODES: Mode[] = ["talk", "again", "sitdown", "topic", "job"];
 
 interface Body {
@@ -101,7 +103,8 @@ export async function POST(req: Request) {
   const user = await currentUser();
   if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
 
-  const body = parseBody(await req.text());
+  const raw = await req.text();
+  const body = parseBody(raw);
   if (typeof body === "string") return Response.json({ error: body }, { status: 400 });
 
   // Who pays for this turn: the user's own key, the free tier (Google's free Gemini API), or Pro (our key).
@@ -125,6 +128,9 @@ export async function POST(req: Request) {
   const encoder = new TextEncoder();
   // Pro routing: which of our models handles this interview (only used when Pro pays).
   const proModel = proModelFor(body.proMode ?? "auto", { mode: body.mode, hard: body.hard });
+  // Prepaid Pro: charge every model call at real cost; stop as soon as the balance runs out.
+  const metered = !ownKey && !free && chargesCredit(user);
+  let balance = user.creditMicroUsd;
 
   // Session history: only Dad's verdicts and the mock score are kept. A failure here never stops the interview.
   const sessionKey: SessionKey | null = body.sessionId
@@ -136,9 +142,23 @@ export async function POST(req: Request) {
   const history = (e: Parameters<typeof saveSessionEvent>[1]) =>
     sessionKey ? saveSessionEvent(sessionKey, e).catch(() => undefined) : Promise.resolve();
 
+  // Closing the tab cancels the model call, so nobody pays for an answer no one will read.
+  const abort = new AbortController();
+  let clientGone = false;
   const stream = new ReadableStream<Uint8Array>({
+    cancel() {
+      clientGone = true;
+      abort.abort();
+    },
     async start(controller) {
-      const emit = (event: object) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+      const emit = (event: object) => {
+        if (clientGone) return;
+        try {
+          controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        } catch {
+          clientGone = true;
+        }
+      };
       try {
         const { source, snapshot } = await loadRepo(user.id, owner, repo, await githubToken());
         if (source.tokenRejected && body.message === null) {
@@ -165,9 +185,13 @@ export async function POST(req: Request) {
             : ownKey && byokProvider !== "anthropic"
               ? { provider: "openai-compatible" as const, providerId: byokProvider, apiKey: ownKey, model: body.model?.trim() || undefined }
               : { provider: "anthropic" as const, apiKey: ownKey ?? env("ANTHROPIC_API_KEY"), model: ownKey ? body.model?.trim() || undefined : proModel }),
+          signal: abort.signal,
+          thinkingMismatch: thinkingMismatch(),
+          // Pro: each response is capped (and, for prepaid credit, capped by what the balance can pay for).
+          ...(!ownKey && !free
+            ? { maxTokens: () => (metered ? affordableOutputTokens(balance, proModel, raw.length, PRO_MAX_OUTPUT) : PRO_MAX_OUTPUT) }
+            : {}),
         });
-        // Prepaid Pro: charge every model call at real cost; stop as soon as the balance runs out.
-        const metered = !ownKey && !free && chargesCredit(user);
         const handlers = {
           onText: (delta: string) => emit({ type: "text", delta }),
           onToolUse: (kind: string, detail: string) => emit({ type: "tool", kind, detail }),
@@ -175,28 +199,30 @@ export async function POST(req: Request) {
           onVerdict: (verdict: { topic: string; status: "solid" | "partial" | "weak"; notes: string }) => history({ verdict }),
           onMockScore: (mockScore: number) => history({ mockScore }),
           onUsage: metered
-            ? async (usage: Parameters<typeof costMicroUsd>[0] & { input_tokens?: number; output_tokens?: number }, model: string) => {
-                const balance = await chargeUsage({
+            ? async (usage: Parameters<typeof costMicroUsd>[0], model: string) => {
+                balance = await chargeUsage({
                   userId: user.id,
-                  costMicroUsd: costMicroUsd(usage, proModel, model),
-                  model,
-                  inputTokens: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
+                  costMicroUsd: costMicroUsd(usage, proModel, model || proModel),
+                  model: model || proModel,
+                  inputTokens: promptTokens(usage),
                   outputTokens: usage.output_tokens ?? 0,
                 });
                 emit({ type: "credit", balanceMicroUsd: balance });
-                if (balance <= 0) throw new OutOfCredit();
+                // Out of credit: keep the answer just paid for, then stop before the next model call.
+                return balance <= 0 ? STOP : undefined;
               }
             : undefined,
+          onStopped: () => emit({ type: "notice", message: "You're out of Dad Pro credit, so Dad stopped here. Top up at /pro to continue, or add your own API key." }),
         };
         if (body.message === null) await session.start(handlers);
         else await session.send(body.message, handlers);
         await history({ turn: true });
         emit({ type: "done", history: session.history });
       } catch (err) {
+        if (abort.signal.aborted) return; // the tab closed: nobody to tell, nothing went wrong
         // Never include the raw error: an SDK error could echo request details.
         const message =
-          err instanceof OutOfCredit ? "You're out of Dad Pro credit. Top up at /pro, or add your own API key."
-          : err instanceof ProviderError
+          err instanceof ProviderError
             ? err.status === 401 || err.status === 403 ? `${PROVIDERS[byokProvider].label} rejected that API key.`
             : err.status === 404 ? "That model wasn't found for this provider. Check the model name."
             : err.status === 429
@@ -212,7 +238,6 @@ export async function POST(req: Request) {
           : "Something went wrong.";
         // Log problems on our side (not bad keys, limits or out-of-credit) for the admin page. No conversation content.
         const ours =
-          !(err instanceof OutOfCredit) &&
           !(err instanceof ProviderError && [401, 403, 404, 429].includes(err.status)) &&
           !(err instanceof Anthropic.AuthenticationError && ownKey) &&
           !(err instanceof Anthropic.RateLimitError) &&
@@ -223,7 +248,13 @@ export async function POST(req: Request) {
         }
         emit({ type: "error", message });
       } finally {
-        controller.close();
+        if (!clientGone) {
+          try {
+            controller.close();
+          } catch {
+            /* already closed */
+          }
+        }
       }
     },
   });

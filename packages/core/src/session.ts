@@ -64,7 +64,22 @@ export interface SessionOptions {
   model?: string;
   effort?: "low" | "medium" | "high" | "xhigh" | "max";
   apiKey?: string;
+  /**
+   * Output cap for each model call, asked for again before every call (the web uses it to cap Dad Pro by the
+   * remaining balance). Default 64000.
+   */
+  maxTokens?: () => number;
+  /** Cancels the in-flight model call (e.g. the browser tab closed). */
+  signal?: AbortSignal;
+  /**
+   * What the API does when a replayed thinking block no longer matches the conversation (Anthropic only).
+   * "drop_block" (default) degrades gracefully instead of failing the whole turn; null sends nothing.
+   */
+  thinkingMismatch?: "drop_block" | "error" | null;
 }
+
+/** Returned by onUsage to stop the turn after this response, e.g. when prepaid credit has run out. */
+export const STOP = "stop" as const;
 
 export interface SessionHandlers {
   onText: (delta: string) => void;
@@ -72,7 +87,12 @@ export interface SessionHandlers {
   onNotice?: (message: string) => void;
   onProgressCreated?: (where: string) => void;
   /** Called after every model response with its token usage (used to meter hosted usage). */
-  onUsage?: (usage: Anthropic.Beta.BetaUsage | Anthropic.Usage, model: string) => void | Promise<void>;
+  onUsage?: (
+    usage: Anthropic.Beta.BetaUsage | Anthropic.Usage,
+    model: string,
+  ) => void | typeof STOP | Promise<void | typeof STOP>;
+  /** Called when a turn is stopped by onUsage returning STOP, after the paid response was kept. */
+  onStopped?: () => void;
   /** Called when Dad grades a decision (used for session history). */
   onVerdict?: (verdict: { topic: string; status: Status; notes: string }) => void | Promise<void>;
   /** Called when a sit-down mock interview is scored. */
@@ -240,8 +260,16 @@ export class InterviewSession {
     for (let step = 0; step < 15; step++) {
       const stream = this.createStream();
       stream.on("text", (delta: string) => h.onText(delta));
-      const message = (await stream.finalMessage()) as Anthropic.Beta.BetaMessage;
-      await h.onUsage?.(message.usage, message.model);
+      let message: Anthropic.Beta.BetaMessage;
+      try {
+        message = (await stream.finalMessage()) as Anthropic.Beta.BetaMessage;
+      } catch (err) {
+        // A broken or cancelled stream is still billed for what was produced: report the partial usage, then fail.
+        const partial = stream.currentMessage;
+        if (partial?.usage) await Promise.resolve(h.onUsage?.(partial.usage, partial.model ?? "")).catch(() => undefined);
+        throw err;
+      }
+      const charge = await h.onUsage?.(message.usage, message.model);
 
       if (message.stop_reason === "refusal") {
         // Drop this exchange so the conversation can continue cleanly.
@@ -250,14 +278,36 @@ export class InterviewSession {
         return;
       }
 
-      this.messages.push({ role: "assistant", content: message.content });
-      const toolUses = message.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use");
+      let content = message.content;
+      if (message.stop_reason === "max_tokens") {
+        // A tool call cut off by the output cap is incomplete and would poison the next request: keep the rest.
+        content = content.filter((b) => b.type !== "tool_use");
+        if (!content.some((b) => b.type === "text")) {
+          content = [...content, { type: "text", text: "(Dad ran out of room mid-thought.)", citations: null }];
+        }
+        this.messages.push({ role: "assistant", content });
+        h.onNotice?.('Dad\'s answer got cut off. Say "go on" to continue.');
+        return;
+      }
+      this.messages.push({ role: "assistant", content });
+      const toolUses = content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use");
+      if (charge === STOP) {
+        // Keep the response the user paid for; answer any pending tool calls so the history stays valid.
+        if (message.stop_reason === "tool_use" && toolUses.length) {
+          this.messages.push({
+            role: "user",
+            content: toolUses.map((b) => ({ type: "tool_result" as const, tool_use_id: b.id, content: "Paused: out of credit.", is_error: true })),
+          });
+        }
+        h.onStopped?.();
+        return;
+      }
       if (message.stop_reason !== "tool_use" || toolUses.length === 0) return;
 
       const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
       for (const block of toolUses) {
-        const { content, isError } = await this.runTool(block, h);
-        results.push({ type: "tool_result", tool_use_id: block.id, content, is_error: isError });
+        const { content: out, isError } = await this.runToolSafely(block, h);
+        results.push({ type: "tool_result", tool_use_id: block.id, content: out, is_error: isError });
       }
       this.messages.push({ role: "user", content: results });
     }
@@ -268,6 +318,7 @@ export class InterviewSession {
   private createStream(): {
     on(event: "text", listener: (delta: string) => void): unknown;
     finalMessage(): Promise<Anthropic.Beta.BetaMessage | Anthropic.Message>;
+    readonly currentMessage?: { usage: Anthropic.Beta.BetaUsage | Anthropic.Usage; model: string } | undefined;
   } {
     if (this.opts.provider === "openai-compatible") {
       const preset = PROVIDERS[this.opts.providerId!];
@@ -292,17 +343,37 @@ export class InterviewSession {
       });
     }
     const model = this.opts.model ?? DEFAULT_MODEL;
-    return client.beta.messages.stream({
-      model,
-      max_tokens: 64000,
-      // Haiku has no server-side refusal fallback; sending the option there would be rejected.
-      ...(supportsFallbacks(model) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
-      output_config: { effort: this.opts.effort ?? "medium" },
-      cache_control: { type: "ephemeral" },
-      system: this.system,
-      tools: TOOLS,
-      messages: this.messages,
-    });
+    const mismatch = this.opts.thinkingMismatch === undefined ? "drop_block" : this.opts.thinkingMismatch;
+    const betas: Anthropic.Beta.AnthropicBeta[] = [];
+    // Haiku has no server-side refusal fallback; sending the option there would be rejected.
+    if (supportsFallbacks(model)) betas.push("server-side-fallback-2026-07-01");
+    if (mismatch) betas.push("thinking-binding-controls-2026-08-01");
+    const cap = this.opts.maxTokens?.();
+    return client.beta.messages.stream(
+      {
+        model,
+        max_tokens: typeof cap === "number" && cap > 0 ? Math.floor(cap) : 64000,
+        ...(betas.length ? { betas } : {}),
+        ...(supportsFallbacks(model) ? { fallbacks: "default" as const } : {}),
+        // Adaptive is what these models run anyway; it's spelled out so the mismatch setting can ride along.
+        ...(mismatch ? { thinking: { type: "adaptive" as const, block_binding: { prefix_mismatch_behavior: mismatch } } } : {}),
+        output_config: { effort: this.opts.effort ?? "medium" },
+        cache_control: { type: "ephemeral" },
+        system: this.system,
+        tools: TOOLS,
+        messages: this.messages,
+      },
+      this.opts.signal ? { signal: this.opts.signal } : undefined,
+    );
+  }
+
+  /** Runs a tool and turns any unexpected failure into an error result, so one bad read never ends the interview. */
+  private async runToolSafely(block: Anthropic.Beta.BetaToolUseBlock, h: SessionHandlers): Promise<{ content: string; isError: boolean }> {
+    try {
+      return await this.runTool(block, h);
+    } catch (err) {
+      return { content: `Tool failed: ${err instanceof Error ? err.message.slice(0, 300) : "unknown error"}`, isError: true };
+    }
   }
 
   private async runTool(block: Anthropic.Beta.BetaToolUseBlock, h: SessionHandlers): Promise<{ content: string; isError: boolean }> {

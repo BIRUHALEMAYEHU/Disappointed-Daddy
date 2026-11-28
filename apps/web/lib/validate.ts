@@ -29,5 +29,29 @@ export function problemWith(body: unknown): string | null {
   }
   const names = Array.isArray(b.tools) ? (b.tools as Array<{ name?: unknown }>).map((t) => String(t?.name)).sort().join(",") : "";
   if (!TOOL_SETS.has(names)) return "Not a Disappointed Dad session.";
+  // Only the two conversation roles: a "system" message would let a client slip in its own instructions.
+  for (const m of b.messages as Array<{ role?: unknown }>) {
+    if (!m || (m.role !== "user" && m.role !== "assistant")) return "Invalid messages.";
+  }
   return null;
+}
+
+/**
+ * Removes cache markers a client put inside messages. The server decides caching (a client's 5-minute marker after
+ * our 1-hour one would also be rejected by the API). Removing markers doesn't affect thinking blocks or the cache key.
+ */
+export function withoutClientCacheMarkers<T>(messages: T[]): T[] {
+  return messages.map((m) => {
+    const content = (m as { content?: unknown }).content;
+    if (!Array.isArray(content)) return m;
+    if (!content.some((c) => c && typeof c === "object" && "cache_control" in c)) return m;
+    return {
+      ...m,
+      content: content.map((c) => {
+        if (!c || typeof c !== "object" || !("cache_control" in c)) return c;
+        const { cache_control: _drop, ...rest } = c as Record<string, unknown>;
+        return rest;
+      }),
+    };
+  });
 }

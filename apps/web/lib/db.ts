@@ -166,16 +166,19 @@ export async function chargeUsage(p: {
   outputTokens: number;
 }): Promise<number> {
   if (p.costMicroUsd <= 0) return (await userById(p.userId))?.creditMicroUsd ?? 0;
-  return db().begin(async (sql) => {
-    const [user] = await sql<{ balance: number }[]>`
+  // One statement (so one round trip) that is still atomic: the debit and its ledger row happen together or not at all.
+  const [row] = await db()<{ balance: number }[]>`
+    with debit as (
       update users set credit_micro_usd = credit_micro_usd - ${p.costMicroUsd}
       where id = ${p.userId}
-      returning credit_micro_usd::float8 as balance`;
-    await sql`
-      insert into credit_ledger (user_id, delta_micro_usd, balance_after, kind, detail, input_tokens, output_tokens)
-      values (${p.userId}, ${-p.costMicroUsd}, ${user.balance}, 'usage', ${p.model}, ${p.inputTokens}, ${p.outputTokens})`;
-    return user.balance;
-  });
+      returning credit_micro_usd
+    )
+    insert into credit_ledger (user_id, delta_micro_usd, balance_after, kind, detail, input_tokens, output_tokens)
+    select ${p.userId}, ${-p.costMicroUsd}, debit.credit_micro_usd, 'usage', ${p.model}, ${p.inputTokens}, ${p.outputTokens}
+    from debit
+    returning balance_after::float8 as balance`;
+  // No row means the user no longer exists (deleted mid-request): nothing to charge.
+  return row?.balance ?? 0;
 }
 
 export async function usageToday(userId: number): Promise<number> {

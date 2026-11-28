@@ -1,15 +1,17 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { after } from "next/server";
 import { supportsFallbacks, TOOLS } from "@disappointed-dad/core";
 import { isPro, userFromBearer } from "@/lib/auth";
 import { chargeUsage, incrementUsage } from "@/lib/db";
 import { meterSse } from "@/lib/meter";
 import { chargesCredit } from "@/lib/plans";
-import { costMicroUsd, priceFor } from "@/lib/pricing";
+import { affordableOutputTokens, costMicroUsd, promptTokens } from "@/lib/pricing";
 import { appUrl, env, PRO_REQUIRED, proDailyRequests } from "@/lib/env";
 import { interviewFromKickoff, isProMode, proModelFor } from "@/lib/routing";
 import { apiError } from "@/lib/errors";
 import { logError } from "@/lib/errorlog";
-import { MAX_BODY_BYTES, problemWith } from "@/lib/validate";
+import { thinkingMismatch } from "@/lib/limits";
+import { MAX_BODY_BYTES, problemWith, withoutClientCacheMarkers } from "@/lib/validate";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -50,41 +52,50 @@ export async function POST(req: Request) {
   const headerMode = req.headers.get("x-dad-pro-mode");
   const model = proModelFor(isProMode(headerMode) ? headerMode : "auto", interviewFromKickoff(b.messages[0]?.content));
   const metered = chargesCredit(user);
-  let maxTokens = Math.min(Number(b.max_tokens) || MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS);
-  if (metered) {
-    // Don't let one response cost much more than the remaining balance.
-    const affordable = Math.floor(user.creditMicroUsd / priceFor(model).output);
-    maxTokens = Math.max(1024, Math.min(maxTokens, affordable));
-  }
+  const requested = Number(b.max_tokens);
+  let maxTokens = requested > 0 ? Math.min(Math.floor(requested), MAX_OUTPUT_TOKENS) : MAX_OUTPUT_TOKENS;
+  // Don't let one response cost much more than the remaining balance (input included).
+  if (metered) maxTokens = affordableOutputTokens(user.creditMicroUsd, model, raw.length, maxTokens);
+
+  const mismatch = thinkingMismatch();
+  const betas: Anthropic.Beta.AnthropicBeta[] = [];
+  if (supportsFallbacks(model)) betas.push("server-side-fallback-2026-07-01");
+  if (mismatch) betas.push("thinking-binding-controls-2026-08-01");
+
   const client = new Anthropic({ apiKey: env("ANTHROPIC_API_KEY") });
   try {
-    // The server picks the model, limits and tools; only the conversation comes from the client.
+    // The server picks the model, limits, caching and tools; only the conversation comes from the client.
     const upstream = await client.beta.messages
       .create({
         model,
         max_tokens: maxTokens,
-        ...(supportsFallbacks(model) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+        ...(betas.length ? { betas } : {}),
+        ...(supportsFallbacks(model) ? { fallbacks: "default" as const } : {}),
+        ...(mismatch ? { thinking: { type: "adaptive" as const, block_binding: { prefix_mismatch_behavior: mismatch } } } : {}),
         output_config: { effort: "medium" },
         cache_control: { type: "ephemeral" },
         system: b.system.map(({ type, text }) => ({ type, text })),
         tools: TOOLS,
-        messages: b.messages,
+        messages: withoutClientCacheMarkers(b.messages),
         stream: true,
       })
       .asResponse();
 
-    const responseBody =
-      metered && upstream.ok && upstream.body
-        ? meterSse(upstream.body, async (usage, servedBy) => {
-            await chargeUsage({
-              userId: user.id,
-              costMicroUsd: costMicroUsd(usage, model, servedBy),
-              model: servedBy ?? model,
-              inputTokens: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
-              outputTokens: usage.output_tokens ?? 0,
-            });
-          })
-        : upstream.body;
+    let responseBody: ReadableStream<Uint8Array> | null = upstream.body;
+    if (metered && upstream.ok && upstream.body) {
+      const metering = meterSse(upstream.body, async (usage, servedBy) => {
+        await chargeUsage({
+          userId: user.id,
+          costMicroUsd: costMicroUsd(usage, model, servedBy),
+          model: servedBy ?? model,
+          inputTokens: promptTokens(usage),
+          outputTokens: usage.output_tokens ?? 0,
+        });
+      }, (err) => logError({ source: "server", route: "metering", message: err instanceof Error ? err.message : String(err), userId: user.id }));
+      responseBody = metering.stream;
+      // Keep the function alive until the whole response is read and charged, even if the client hangs up.
+      after(() => metering.done);
+    }
 
     return new Response(responseBody, {
       status: upstream.status,

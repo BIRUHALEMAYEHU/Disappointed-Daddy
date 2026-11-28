@@ -62,6 +62,7 @@ export default function TermsPage() {
       <ul className="facts">
         <li>Dad Pro is paid for with prepaid credit. The rate is shown when you top up. Each interview message uses credit based on the AI provider&rsquo;s actual cost.</li>
         <li>Credit is added after your payment is verified. A payment receipt can only be used once.</li>
+        <li>If you close the page or disconnect while Dad is answering, the answer he was already writing is still charged (at most one answer), because the AI provider bills us for it.</li>
         <li>Credit doesn&rsquo;t expire while the service runs, and can&rsquo;t be transferred or exchanged for cash.</li>
         <li>Credit isn&rsquo;t refundable, except where the law requires it, when a payment was taken by mistake, or if we shut Dad Pro down, in which case we&rsquo;ll refund unused credit on request.</li>
         <li>We may change prices or which AI models Pro uses. Changes apply to future usage, not credit already used.</li>
