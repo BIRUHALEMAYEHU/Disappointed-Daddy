@@ -2,10 +2,10 @@ import { buildSystemPrompt, TOOLS } from "@disappointed-dad/core";
 
 export const MAX_BODY_BYTES = 1_500_000;
 const MAX_MESSAGES = 300;
-// Current clients, plus CLI 0.1.x (before memory: no memory rules and no remember_habit tool).
-const GENUINE_PROMPTS = new Set([
-  buildSystemPrompt("dad"), buildSystemPrompt("daddy"), buildSystemPrompt("dad", true), buildSystemPrompt("daddy", true),
-]);
+// Every prompt version a published CLI may send (v1 = CLI 0.1.0-0.1.2, before memory and remember_habit).
+const GENUINE_PROMPTS = new Set(
+  (["dad", "daddy"] as const).flatMap((voice) => ([1, 2, 3] as const).map((version) => buildSystemPrompt(voice, version))),
+);
 const TOOL_SETS = new Set([
   TOOLS.map((t) => t.name).sort().join(","),
   TOOLS.map((t) => t.name).filter((n) => n !== "remember_habit").sort().join(","),

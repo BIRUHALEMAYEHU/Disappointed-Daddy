@@ -164,6 +164,8 @@ function DadText({ text }: { text: string }) {
       {text.split("\n").map((line, i) => {
         const m = line.match(/^\s*(SOLID|PARTIAL|WEAK)\b(.*)$/);
         if (m) return <div key={i} className={`verdict v-${m[1].toLowerCase()}`}><span className="grade-name">{m[1]}</span>{m[2]}</div>;
+        const lv = line.match(/^\s*Level:\s*(junior|mid|senior)\b(.*)$/i);
+        if (lv) return <div key={i} className="level"><span className="grade-name">LEVEL {lv[1].toUpperCase()}</span>{lv[2]}</div>;
         return <div key={i}>{line || " "}</div>;
       })}
     </>
@@ -193,6 +195,11 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [proMode, setProMode] = useState<"auto" | "max" | "economy">("auto");
   const history = useRef<unknown[]>([]);
+  /** Feedback: votes on Dad's messages (by their order), and the end-of-interview rating. */
+  const [votes, setVotes] = useState<Record<number, 1 | -1>>({});
+  const [realism, setRealism] = useState(0);
+  const [comment, setComment] = useState("");
+  const [feedbackSent, setFeedbackSent] = useState(false);
   /** Groups this interview's verdicts in the dashboard history. A new one per "Start". */
   const sessionId = useRef<string>("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -343,12 +350,36 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
       await loadFree();
     }
     history.current = [];
+    setVotes({});
+    setRealism(0);
+    setComment("");
+    setFeedbackSent(false);
     sessionId.current = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : "";
     setLines([]);
     setStarted(true);
     refreshProgress(repo);
     const ok = await turn(null);
     if (!ok && history.current.length === 0) setStarted(false);
+  }
+
+  function sendFeedback(body: Record<string, unknown>) {
+    if (!sessionId.current) return Promise.resolve(false);
+    return fetch("/api/feedback", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionId: sessionId.current, mode, tier, ...body }),
+    }).then((r) => r.ok, () => false);
+  }
+
+  function vote(turnIndex: number, rating: 1 | -1) {
+    setVotes((v) => ({ ...v, [turnIndex]: rating }));
+    sendFeedback({ kind: "question", turn: turnIndex, rating });
+  }
+
+  async function rateSession(e: FormEvent) {
+    e.preventDefault();
+    if (!realism) return;
+    if (await sendFeedback({ kind: "session", rating: realism, comment: comment.trim() || undefined })) setFeedbackSent(true);
   }
 
   async function send(text: string) {
@@ -490,6 +521,10 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   }
 
   const topics = Object.entries(progress?.topics ?? {});
+  // Which of Dad's messages each line is (0 = first), so feedback can point at it without storing its text.
+  const dadTurn: number[] = [];
+  lines.reduce((n, l, i) => ((dadTurn[i] = n), l.who === "dad" ? n + 1 : n), 0);
+  const dadMessages = lines.filter((l) => l.who === "dad").length;
   return (
     <div className="interview">
       <div className="chat">
@@ -505,7 +540,20 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
         </div>
         <div className="lines">
           {lines.map((l, i) =>
-            l.who === "dad" ? <div key={i} className="bubble dad"><span className="who">{name}</span><div><DadText text={l.text} /></div></div>
+            l.who === "dad" ? (
+              <div key={i} className="bubble dad">
+                <span className="who">{name}</span>
+                <div>
+                  <DadText text={l.text} />
+                  {!(busy && i === lines.length - 1) && sessionId.current && (
+                    <div className="vote" aria-label="Rate this message">
+                      <button type="button" className={`link small ${votes[dadTurn[i]] === 1 ? "on" : ""}`} aria-pressed={votes[dadTurn[i]] === 1} onClick={() => vote(dadTurn[i], 1)}>Good question</button>
+                      <button type="button" className={`link small ${votes[dadTurn[i]] === -1 ? "on" : ""}`} aria-pressed={votes[dadTurn[i]] === -1} onClick={() => vote(dadTurn[i], -1)}>Off</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
             : l.who === "you" ? <div key={i} className="bubble you"><span className="who">You</span><div>{l.text}</div></div>
             : <div key={i} className={`meta ${l.who}`}>{l.text}</div>,
           )}
@@ -545,6 +593,29 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
         {progress?.mocks?.length ? (
           <p className="small">Last sit-down: <b>{progress.mocks[progress.mocks.length - 1].score}/10</b></p>
         ) : null}
+        {dadMessages >= 2 && sessionId.current && (
+          <form className="realism" onSubmit={rateSession}>
+            <strong>How real did this feel?</strong>
+            {feedbackSent ? (
+              <p className="muted small" style={{ margin: "6px 0 0" }}>Thanks. Dad read it. He&rsquo;s not saying anything, but he read it.</p>
+            ) : (
+              <>
+                <div className="scale" role="radiogroup" aria-label="1 = nothing like a real interview, 5 = just like one">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button type="button" key={n} role="radio" aria-checked={realism === n} className={`chip ${realism === n ? "on" : ""}`} onClick={() => setRealism(n)}>{n}</button>
+                  ))}
+                </div>
+                <div className="muted small scale-l"><span>Nothing like it</span><span>Just like a real one</span></div>
+                {realism > 0 && (
+                  <>
+                    <textarea className="field small" rows={2} maxLength={1000} placeholder="What felt off? (optional)" value={comment} onChange={(e) => setComment(e.target.value)} />
+                    <button className="chip" type="submit">Send</button>
+                  </>
+                )}
+              </>
+            )}
+          </form>
+        )}
       </aside>
     </div>
   );

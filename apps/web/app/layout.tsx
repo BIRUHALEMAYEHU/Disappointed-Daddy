@@ -174,6 +174,17 @@ main:has(.interview) { max-width: 1180px; }
 .grade { display: inline-block; min-width: 28px; font-family: var(--mono); font-weight: 700; }
 .code { font: 700 1.9rem var(--mono); letter-spacing: .12em; color: var(--ink); }
 
+/* ---------- interview feedback ---------- */
+.level { margin: 4px 0 8px; padding: 4px 10px; border-left: 3px solid var(--line); color: var(--text); }
+.level .grade-name { color: var(--muted); margin-right: 6px; }
+.vote { display: flex; gap: 14px; margin-top: 8px; }
+.vote .link { color: var(--muted); text-decoration: none; border-bottom: 1px dotted var(--lo); }
+.vote .link.on { color: var(--ink); font-weight: 700; border-bottom-style: solid; }
+.realism { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.scale { display: flex; gap: 6px; }
+.scale .chip { padding: 5px 0; flex: 1; justify-content: center; }
+.scale-l { display: flex; justify-content: space-between; font-size: 0.75rem; }
+
 /* ---------- repo picker ---------- */
 .repo-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; }
 .repo-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; text-align: left; font: inherit; color: var(--text); background: none; border: 0; border-bottom: 1px solid var(--line); padding: 9px 12px; cursor: pointer; }

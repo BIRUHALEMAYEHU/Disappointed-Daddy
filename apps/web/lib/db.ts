@@ -301,3 +301,32 @@ export async function loadMemory(userId: number): Promise<unknown | null> {
 export async function saveMemory(userId: number, memory: unknown): Promise<void> {
   await db()`update users set memory = ${db().json(memory as never)} where id = ${userId}`;
 }
+
+// ---------- feedback ----------
+
+export interface FeedbackInput {
+  userId: number;
+  sessionId: string;
+  kind: "question" | "session";
+  rating: number;
+  turn: number;
+  mode: string | null;
+  tier: string | null;
+  promptVersion: number;
+  comment: string | null;
+}
+
+/** Saves a rating; rating the same thing again replaces the earlier rating. */
+export async function saveFeedback(f: FeedbackInput): Promise<void> {
+  await db()`
+    insert into feedback (user_id, session_id, kind, rating, turn, mode, tier, prompt_version, comment)
+    values (${f.userId}, ${f.sessionId}, ${f.kind}, ${f.rating}, ${f.turn}, ${f.mode}, ${f.tier}, ${f.promptVersion}, ${f.comment})
+    on conflict (user_id, session_id, kind, turn) do update
+      set rating = excluded.rating, comment = coalesce(excluded.comment, feedback.comment), created_at = now()`;
+}
+
+export async function feedbackToday(userId: number): Promise<number> {
+  const [row] = await db()<{ n: number }[]>`
+    select count(*)::int as n from feedback where user_id = ${userId} and created_at > now() - interval '1 day'`;
+  return row.n;
+}

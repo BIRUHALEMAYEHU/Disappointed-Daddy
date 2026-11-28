@@ -144,3 +144,23 @@ alter table report_cards enable row level security;
 
 -- Cross-project memory: short habits Dad noticed about the user (no code). Viewable and deletable on the dashboard.
 alter table users add column if not exists memory jsonb;
+
+-- Feedback on how real the interview felt. Only ratings and the user's own optional comment: never the conversation.
+create table if not exists feedback (
+  id              bigserial primary key,
+  user_id         bigint not null references users(id) on delete cascade,
+  session_id      uuid not null,
+  kind            text not null check (kind in ('question', 'session')),
+  -- question: 1 = good question, -1 = bad question. session: 1-5, "how real did this feel".
+  rating          smallint not null,
+  -- question: which of Dad's messages (0 = the first). session: -1.
+  turn            integer not null default -1,
+  mode            text,
+  tier            text,
+  prompt_version  integer not null,
+  comment         text,
+  created_at      timestamptz not null default now(),
+  unique (user_id, session_id, kind, turn)
+);
+create index if not exists feedback_recent on feedback (created_at desc);
+alter table feedback enable row level security;
