@@ -79,7 +79,7 @@ export default function MemoryList({ initial, editable = false }: { initial: Hab
             ) : (
               <li key={h.text} className={`verdict ${h.kind === "strength" ? "v-solid" : "v-weak"}`}>
                 <div className="needs-head">
-                  <span className="grade-name">{h.kind === "strength" ? "STRENGTH" : "HABIT"}</span>
+                  <span className="grade-name">{h.kind === "strength" ? "Strength" : "Habit"}</span>
                   <span style={{ color: "var(--ink)" }}>{h.text}</span>
                   <span className="row right" style={{ gap: 12 }}>
                     {editable && <button className="link small" onClick={() => { setEditing(h.text); setDraft({ text: h.text, kind: h.kind }); }}>Edit</button>}

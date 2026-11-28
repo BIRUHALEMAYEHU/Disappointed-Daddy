@@ -7,6 +7,7 @@ import { MIN_GRADED } from "@/lib/reportcard";
 import ShareButton from "./ShareButton";
 import MemoryList from "./MemoryList";
 import { DbMemoryStore } from "@/lib/interview";
+import { GradeMagnet } from "../ui";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard" };
@@ -86,7 +87,7 @@ export default async function DashboardPage() {
             {o.due.slice(0, 10).map((t) => (
               <li key={`${t.repo}/${t.topic}`} className={`verdict v-${t.status}`}>
                 <div className="needs-head">
-                  <span className="grade-name">{t.status.toUpperCase()}</span>
+                  <GradeMagnet status={t.status} />
                   <b>{t.topic}</b>
                   <span className="muted small mono">{t.repo}</span>
                   <span className="muted small">due {t.due}</span>
@@ -108,7 +109,7 @@ export default async function DashboardPage() {
             {o.needsWork.map((t) => (
               <li key={`${t.repo}/${t.topic}`} className={`verdict v-${t.status}`}>
                 <div className="needs-head">
-                  <span className="grade-name">{t.status.toUpperCase()}</span>
+                  <GradeMagnet status={t.status} />
                   <b>{t.topic}</b>
                   <span className="muted small mono">{t.repo}</span>
                   <a className="small right" href={interviewHref(t.repo, "topic", t.topic)}>Drill this</a>
@@ -193,7 +194,7 @@ export default async function DashboardPage() {
                     <ul className="needs">
                       {grades.map((g, i) => (
                         <li key={i} className={`verdict v-${g.status}`}>
-                          <span className="grade-name">{g.status.toUpperCase()}</span> <b>{g.topic}</b>
+                          <GradeMagnet status={g.status} /> <b>{g.topic}</b>
                           {g.notes && <div className="muted small">{g.notes}</div>}
                         </li>
                       ))}

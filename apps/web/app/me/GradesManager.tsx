@@ -1,13 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { GradeMagnet } from "../ui";
 
 interface RepoGrades {
   repo: string;
   topics: { topic: string; status: "solid" | "partial" | "weak"; notes: string }[];
 }
 
-const LETTER = { solid: "A", partial: "C", weak: "D" } as const;
 
 /** Lets the user delete grades Dad keeps: one topic, or a whole repo. */
 export default function GradesManager({ initial }: { initial: RepoGrades[] }) {
@@ -39,7 +39,7 @@ export default function GradesManager({ initial }: { initial: RepoGrades[] }) {
               {r.topics.map((t) => (
                 <li key={t.topic} className={`verdict v-${t.status}`}>
                   <div className="needs-head">
-                    <span className="grade-name">{LETTER[t.status]}</span>
+                    <GradeMagnet status={t.status} />
                     <b>{t.topic}</b>
                     <button className="link small right" onClick={() => remove(r.repo, t.topic)}>Delete</button>
                   </div>

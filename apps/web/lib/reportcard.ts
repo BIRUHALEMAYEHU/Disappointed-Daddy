@@ -49,10 +49,10 @@ export function remark(overall: string): string {
 
 /** Colour band for the overall grade (badge and preview image). */
 export function gradeColor(overall: string): string {
-  if (overall.startsWith("A")) return "#2F6B2F";
-  if (overall.startsWith("B")) return "#3D6B8A";
-  if (overall.startsWith("C")) return "#8A5E00";
-  return "#A3302A";
+  if (overall.startsWith("A")) return "#2E9E57";
+  if (overall.startsWith("B")) return "#2F7BE0";
+  if (overall.startsWith("C")) return "#C98A0E";
+  return "#E4483D";
 }
 
 /** Builds the frozen card from a stored progress blob. Returns null when there isn't enough to grade. */
@@ -90,7 +90,7 @@ export function badgeSvg(overall: string): string {
   const w = lw + rw;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20" role="img" aria-label="${xml(`${left}: ${right}`)}">
 <title>${xml(`${left}: ${right}`)}</title>
-<rect width="${lw}" height="20" fill="#2A2D32"/><rect x="${lw}" width="${rw}" height="20" fill="${gradeColor(overall)}"/>
+<rect width="${lw}" height="20" fill="#1D2B4F"/><rect x="${lw}" width="${rw}" height="20" fill="${gradeColor(overall)}"/>
 <g fill="#fff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle">
 <text x="${lw / 2}" y="14">${xml(left)}</text><text x="${lw + rw / 2}" y="14" font-weight="bold">${xml(right)}</text>
 </g></svg>`;

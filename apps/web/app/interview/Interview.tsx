@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { DadFace, GradeMagnet } from "../ui";
 
 type Mode = "talk" | "again" | "sitdown" | "topic" | "job";
 const MAX_JOB = 8000;
@@ -9,14 +10,13 @@ type Line = { who: "dad" | "you" | "tool" | "notice" | "error"; text: string };
 type Topic = { status: "solid" | "partial" | "weak"; notes: string; lastAsked: string };
 type Progress = { topics: Record<string, Topic>; mocks: { date: string; score: number; weakest: string }[] };
 
-const MODES: { value: Mode; label: string; hint: string }[] = [
-  { value: "talk", label: "Talk", hint: "“Son, we need to talk about your backend.”" },
-  { value: "again", label: "Again", hint: "Redo what you got wrong. “We've been over this.”" },
-  { value: "sitdown", label: "Sit-down", hint: "Strict 5-question mock interview, scored /10." },
-  { value: "topic", label: "One topic", hint: "Just one area, like auth or the database." },
-  { value: "job", label: "Job prep", hint: "Paste a job posting. Dad maps it to your repo and interviews you for that role." },
+const MODES: { value: Mode; label: string; hint: string; icon: string; color: string }[] = [
+  { value: "talk", label: "Just talk", hint: "Dad picks the decisions worth defending and asks about them.", icon: "?", color: "var(--blue)" },
+  { value: "again", label: "Redo what I got wrong", hint: "Only the topics you missed, or that are due for review.", icon: "!", color: "var(--red)" },
+  { value: "sitdown", label: "Mock interview", hint: "Five strict questions, no hints, a score out of 10 and a hire decision.", icon: "5", color: "var(--ink)" },
+  { value: "topic", label: "One topic", hint: "Focus on a single area, like auth or the database.", icon: "1", color: "var(--green)" },
+  { value: "job", label: "Prepare for a job", hint: "Paste a job posting and Dad interviews you for that role.", icon: "J", color: "var(--yellow)" },
 ];
-const GRADE = { solid: "A", partial: "C", weak: "D-" } as const;
 
 function readLocal(key: string) {
   try {
@@ -193,6 +193,9 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   const [hard, setHard] = useState(false);
   const [voice, setVoice] = useState<Voice>("dad");
   const [started, setStarted] = useState(false);
+  /** Setup: 1 pick a repo, 2 pick the kind of talk, 3 confirm and start. */
+  const [step, setStep] = useState(1);
+  const [showBrain, setShowBrain] = useState(false);
   const [busy, setBusy] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [input, setInput] = useState("");
@@ -230,6 +233,8 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
     setRepo(params.get("repo") ?? readLocal("dd_repo") ?? "");
     if (MODES.some((m) => m.value === qMode)) setMode(qMode as Mode);
     if (params.get("topic")) setTopic(params.get("topic")!.slice(0, 120));
+    // Links from the dashboard already say which repo and what kind of talk: skip ahead.
+    if (params.get("repo")) setStep(MODES.some((m) => m.value === qMode) && (qMode !== "topic" || params.get("topic")) ? 3 : 2);
     const savedProvider = readLocal("dd_provider");
     const p = (PROVIDERS.some((x) => x.id === savedProvider) ? savedProvider : "anthropic") as ProviderId;
     setProvider(p);
@@ -426,149 +431,209 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
   }
 
   if (!started) {
+    const kind = MODES.find((m) => m.value === mode)!;
+    const freeBlocked = tier === "free" && (!freeInfo || Boolean(freeInfo.block && freeInfo.block !== "terms_not_accepted"));
+    const needsTerms = tier === "free" && Boolean(freeInfo && !freeInfo.accepted && !freeInfo.block);
+    const brainLabel =
+      tier === "pro" ? `Dad Pro (${proMode === "auto" ? "Auto" : proMode === "max" ? "Max" : "Economy"})`
+      : tier === "key" ? `Your ${preset.label} key`
+      : "Free (Google Gemini)";
+    const kindReady = (mode !== "topic" || topic.trim().length > 0) && (mode !== "job" || jobDescription.trim().length >= 80);
+    const keyReady = tier !== "key" || apiKey.trim().length > 0;
+    const steps = ["Repo", "Kind of talk", "Start"];
+
     return (
-      <>
+      <div className="setup">
         <h1>Sit down, {login}.</h1>
-        <p className="quote">&ldquo;Which project are we talking about?&rdquo;</p>
-        <form onSubmit={start} className="card stack">
-          <RepoPicker value={repo} onChange={setRepo} />
-          <div className="modes">
-            {MODES.map((m) => (
-              <button type="button" key={m.value} className={`chip ${mode === m.value ? "on" : ""}`} onClick={() => setMode(m.value)}>{m.label}</button>
-            ))}
-          </div>
-          <p className="muted small">{MODES.find((m) => m.value === mode)?.hint}</p>
-          {mode === "topic" && <input className="field" required placeholder="e.g. auth, database, caching" value={topic} onChange={(e) => setTopic(e.target.value)} />}
-          {mode === "job" && (
-            <label>
-              <span className="label">Job description</span>
-              <textarea
-                className="field"
-                rows={8}
-                required
-                minLength={80}
-                maxLength={MAX_JOB}
-                placeholder="Paste the whole posting: responsibilities, requirements, nice-to-haves."
-                value={jobDescription}
-                onChange={(e) => setJobDescription(e.target.value)}
-              />
-              <span className="muted small">{jobDescription.length.toLocaleString("en")}/{MAX_JOB.toLocaleString("en")}. Used for this interview only and never saved on our servers.</span>
-            </label>
-          )}
-          <label className="check"><input type="checkbox" checked={hard} onChange={(e) => setHard(e.target.checked)} /> Hard mode (more twists, no easy questions)</label>
-          <span className="label">How should Dad think?</span>
-          <div className="modes">
-            {isPro && <button type="button" className={`chip ${tier === "pro" ? "on" : ""}`} onClick={() => setTier("pro")}>Dad Pro</button>}
-            {!isPro && <button type="button" className={`chip ${tier === "free" ? "on" : ""}`} onClick={() => setTier("free")}>Free</button>}
-            <button type="button" className={`chip ${tier === "key" ? "on" : ""}`} onClick={() => setTier("key")}>Your own API key</button>
-          </div>
+        <p className="quote">&ldquo;{step === 1 ? "Which project are we talking about?" : step === 2 ? "And what kind of talk is this?" : "Alright. Ready when you are."}&rdquo;</p>
 
-          {tier === "pro" && (
-            <div className="stack" style={{ gap: 6 }}>
-              <div className="modes">
-                {([
-                  ["auto", "Auto"],
-                  ["max", "Max"],
-                  ["economy", "Economy"],
-                ] as const).map(([v, label]) => (
-                  <button type="button" key={v} className={`chip ${proMode === v ? "on" : ""}`} onClick={() => setProMode(v)}>{label}</button>
-                ))}
-              </div>
-              <p className="muted small" style={{ margin: 0 }}>
-                {proMode === "auto" && "Best model for sit-downs and Hard mode, a cheaper strong model otherwise. Recommended."}
-                {proMode === "max" && "Our strongest model every time. Uses your credit about twice as fast."}
-                {proMode === "economy" && "Our cheapest model. Stretches your credit furthest; questions may be simpler."}
-              </p>
+        <ol className="stepper" aria-label="Steps">
+          {steps.map((s, i) => {
+            const n = i + 1;
+            const state = n === step ? "now" : n < step ? "done" : "";
+            const reachable = n < step || (n === 2 && repo.trim()) || (n === 3 && repo.trim() && kindReady);
+            return (
+              <li key={s} className={state} aria-current={n === step ? "step" : undefined}>
+                <button type="button" onClick={() => reachable && setStep(n)} disabled={!reachable}>
+                  <span className="dot">{n}</span>
+                  {s}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+
+        {step === 1 && (
+          <form className="card stack" onSubmit={(e) => { e.preventDefault(); if (repo.trim()) setStep(2); }}>
+            <RepoPicker value={repo} onChange={setRepo} />
+            <div className="setup-nav">
+              <button className="btn" type="submit" disabled={!repo.trim()}>Next</button>
             </div>
-          )}
+          </form>
+        )}
 
-          {tier === "free" && (
-            <div className="stack" style={{ gap: 8 }}>
-              {!freeInfo ? (
-                <p className="muted small" style={{ margin: 0 }}>Checking the free tier…</p>
-              ) : freeInfo.block && freeInfo.block !== "terms_not_accepted" ? (
-                <p className="error small" style={{ margin: 0 }}>{freeInfo.message}</p>
-              ) : (
-                <>
-                  <p className="small" style={{ margin: 0 }}>
-                    Free: <b>{freeInfo.interviewsLeft} of {freeInfo.limits.interviewsPerDay}</b> interviews left today, on Google&rsquo;s Gemini.
-                    Want better questions? <a href="/pro">Dad Pro</a> uses Claude.
-                  </p>
-                  {!freeInfo.accepted && (
-                    <label className="check small" style={{ alignItems: "flex-start" }}>
-                      <input type="checkbox" required checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)} style={{ marginTop: 4 }} />
-                      <span>{freeInfo.terms}</span>
-                    </label>
-                  )}
-                  {freeInfo.accepted && (
-                    <p className="muted small" style={{ margin: 0 }}>
-                      Reminder: on the free tier Google may use what you send, including code snippets, to improve its products.
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {tier === "key" && <>
-          <label>
-            <span className="label">AI provider</span>
-            <select className="field" value={provider} onChange={(e) => chooseProvider(e.target.value as ProviderId)}>
-              {PROVIDERS.map((p) => (
-                <option key={p.id} value={p.id}>{p.label}{p.note ? ` (${p.note})` : ""}</option>
+        {step === 2 && (
+          <form className="card stack" onSubmit={(e) => { e.preventDefault(); if (kindReady) setStep(3); }}>
+            <div className="kinds" role="radiogroup" aria-label="Kind of talk">
+              {MODES.map((m) => (
+                <button
+                  type="button"
+                  key={m.value}
+                  role="radio"
+                  aria-checked={mode === m.value}
+                  className="kind"
+                  onClick={() => setMode(m.value)}
+                >
+                  <span className="k-icon" style={{ "--c": m.color } as React.CSSProperties} aria-hidden="true">{m.icon}</span>
+                  <span>
+                    <strong>{m.label}</strong>
+                    <span className="k-text">{m.hint}</span>
+                  </span>
+                </button>
               ))}
-            </select>
-          </label>
-          <label>
-            <span className="label">Your {preset.label} API key</span>
-            <input
-              className="field"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              required
-              placeholder="Paste your key"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-            />
-          </label>
-          {provider !== "anthropic" && (
-            <label>
-              <span className="label">Model{preset.defaultModel ? "" : " (required)"}</span>
-              <input
-                className="field"
-                autoComplete="off"
-                spellCheck={false}
-                required={!preset.defaultModel && Boolean(apiKey.trim())}
-                placeholder={preset.defaultModel || "e.g. the model name from your provider's docs"}
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-              />
+            </div>
+            {mode === "topic" && (
+              <label>
+                <span className="label">Which topic?</span>
+                <input className="field" required autoFocus placeholder="e.g. auth, the database, caching" value={topic} onChange={(e) => setTopic(e.target.value)} />
+              </label>
+            )}
+            {mode === "job" && (
+              <label>
+                <span className="label">The job posting</span>
+                <textarea
+                  className="field"
+                  rows={7}
+                  required
+                  minLength={80}
+                  maxLength={MAX_JOB}
+                  placeholder="Paste the whole posting: responsibilities, requirements, nice-to-haves."
+                  value={jobDescription}
+                  onChange={(e) => setJobDescription(e.target.value)}
+                />
+                <span className="muted small">Used for this interview only, never saved on our servers.</span>
+              </label>
+            )}
+            <label className="check">
+              <input type="checkbox" checked={hard} onChange={(e) => setHard(e.target.checked)} />
+              <span>Make it harder <span className="muted">(no easy questions, more &ldquo;what if&rdquo; twists)</span></span>
             </label>
-          )}
-          <p className="muted small" style={{ margin: 0 }}>
-            Get a key at <a href={preset.keyUrl} target="_blank" rel="noreferrer">{new URL(preset.keyUrl).hostname}</a>.
-            It stays in this browser and is sent only with your interview messages. It&rsquo;s never stored on our servers.
-            {provider === "gemini" && <> On Gemini&rsquo;s free tier, Google may use what you send (including code snippets) to improve its products, and people may review it.</>}
-            {provider !== "anthropic" && <> Dad is tuned for Claude; other models may ask vaguer questions.</>}
-          </p>
-          <label className="check small">
-            <input type="checkbox" checked={rememberKey} onChange={(e) => setRememberKey(e.target.checked)} /> Remember the key on this device
-          </label>
-          </>}
-          <div className="row">
-            <button
-              className="btn"
-              type="submit"
-              disabled={busy || (tier === "free" && (!freeInfo || Boolean(freeInfo.block && freeInfo.block !== "terms_not_accepted")))}
-            >
-              Start
-            </button>
-            <button type="button" className="link small" onClick={toggleDaddy}>{voice === "daddy" ? "Daddy mode is on (turn off)" : "Hidden mode"}</button>
-          </div>
-        </form>
-        <p className="muted small">Dad reads your repo through GitHub. The conversation stays in this tab. Only Dad&rsquo;s grades and one-line notes are saved, for your <a href="/dashboard">dashboard</a>.</p>
-      </>
+            <div className="setup-nav">
+              <button className="btn" type="submit" disabled={!kindReady}>Next</button>
+              <button type="button" className="link" onClick={() => setStep(1)}>Back</button>
+            </div>
+          </form>
+        )}
+
+        {step === 3 && (
+          <form onSubmit={start} className="card stack">
+            <dl className="summary">
+              <dt>Repo</dt>
+              <dd>{repo}</dd>
+              <dd><button type="button" className="link small" onClick={() => setStep(1)}>Change</button></dd>
+              <dt>Talk</dt>
+              <dd>{kind.label}{hard ? ", harder" : ""}{mode === "topic" && topic ? `: ${topic}` : ""}</dd>
+              <dd><button type="button" className="link small" onClick={() => setStep(2)}>Change</button></dd>
+              <dt>Dad uses</dt>
+              <dd>{brainLabel}</dd>
+              <dd><button type="button" className="link small" onClick={() => setShowBrain((v) => !v)} aria-expanded={showBrain || needsTerms}>{showBrain ? "Done" : "Change"}</button></dd>
+            </dl>
+
+            {tier === "free" && !freeInfo && <p className="muted small" style={{ margin: 0 }}>Checking the free tier…</p>}
+            {tier === "free" && freeInfo && !freeInfo.block && (
+              <p className="muted small" style={{ margin: 0 }}>
+                {freeInfo.interviewsLeft} of {freeInfo.limits.interviewsPerDay} free interviews left today. Better questions? <a href="/pro">Dad Pro</a> uses Claude.
+              </p>
+            )}
+            {tier === "free" && freeInfo?.block && freeInfo.block !== "terms_not_accepted" && (
+              <p className="error small" style={{ margin: 0 }}>{freeInfo.message}</p>
+            )}
+            {needsTerms && (
+              <label className="check small">
+                <input type="checkbox" required checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)} />
+                <span>{freeInfo!.terms}</span>
+              </label>
+            )}
+
+            {(showBrain || (tier === "key" && !keyReady)) && (
+              <div className="stack" style={{ gap: 12, borderTop: "1px solid var(--line)", paddingTop: 16 }}>
+                <div className="modes" role="radiogroup" aria-label="Who pays for Dad's thinking">
+                  {isPro && <button type="button" role="radio" aria-checked={tier === "pro"} className={`chip ${tier === "pro" ? "on" : ""}`} onClick={() => setTier("pro")}>Dad Pro</button>}
+                  {!isPro && <button type="button" role="radio" aria-checked={tier === "free"} className={`chip ${tier === "free" ? "on" : ""}`} onClick={() => setTier("free")}>Free</button>}
+                  <button type="button" role="radio" aria-checked={tier === "key"} className={`chip ${tier === "key" ? "on" : ""}`} onClick={() => setTier("key")}>My own API key</button>
+                </div>
+
+                {tier === "pro" && (
+                  <>
+                    <div className="modes">
+                      {([["auto", "Auto"], ["max", "Max"], ["economy", "Economy"]] as const).map(([v, label]) => (
+                        <button type="button" key={v} className={`chip small ${proMode === v ? "on" : ""}`} onClick={() => setProMode(v)}>{label}</button>
+                      ))}
+                    </div>
+                    <p className="muted small" style={{ margin: 0 }}>
+                      {proMode === "auto" && "Recommended. A strong model for most talks, our strongest for Hard mode."}
+                      {proMode === "max" && "Our strongest model every time. Uses your credit about twice as fast."}
+                      {proMode === "economy" && "Our cheapest model. Stretches your credit furthest; questions may be simpler."}
+                    </p>
+                  </>
+                )}
+
+                {tier === "key" && (
+                  <>
+                    <label>
+                      <span className="label">AI provider</span>
+                      <select className="field" value={provider} onChange={(e) => chooseProvider(e.target.value as ProviderId)}>
+                        {PROVIDERS.map((p) => (
+                          <option key={p.id} value={p.id}>{p.label}{p.note ? ` (${p.note})` : ""}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      <span className="label">Your {preset.label} API key</span>
+                      <input className="field" type="password" autoComplete="off" spellCheck={false} required placeholder="Paste your key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+                    </label>
+                    {provider !== "anthropic" && (
+                      <label>
+                        <span className="label">Model{preset.defaultModel ? "" : " (required)"}</span>
+                        <input
+                          className="field"
+                          autoComplete="off"
+                          spellCheck={false}
+                          required={!preset.defaultModel && Boolean(apiKey.trim())}
+                          placeholder={preset.defaultModel || "The model name from your provider's docs"}
+                          value={model}
+                          onChange={(e) => setModel(e.target.value)}
+                        />
+                      </label>
+                    )}
+                    <p className="muted small" style={{ margin: 0 }}>
+                      Get a key at <a href={preset.keyUrl} target="_blank" rel="noreferrer">{new URL(preset.keyUrl).hostname}</a>. It stays in this browser
+                      and is only sent with your messages; we never store it.
+                      {provider === "gemini" && <> On Gemini&rsquo;s free tier, Google may use what you send to improve its products.</>}
+                      {provider !== "anthropic" && <> Dad is tuned for Claude, so other models may ask vaguer questions.</>}
+                    </p>
+                    <label className="check small">
+                      <input type="checkbox" checked={rememberKey} onChange={(e) => setRememberKey(e.target.checked)} /> Remember the key on this device
+                    </label>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="setup-nav">
+              <button className="btn big red" type="submit" disabled={busy || freeBlocked || !keyReady}>
+                Start the interview
+              </button>
+              <button type="button" className="link" onClick={() => setStep(2)}>Back</button>
+              <button type="button" className="link small right" onClick={toggleDaddy}>{voice === "daddy" ? "Daddy mode is on (turn off)" : "Hidden mode"}</button>
+            </div>
+          </form>
+        )}
+
+        <p className="muted small">
+          The conversation stays in this tab. Only Dad&rsquo;s grades and one-line notes are saved, for your <a href="/dashboard">dashboard</a>.
+        </p>
+      </div>
     );
   }
 
@@ -594,6 +659,7 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
           {lines.map((l, i) =>
             l.who === "dad" ? (
               <div key={i} className="bubble dad">
+                <DadFace size={38} mood={voice} />
                 <span className="who">{name}</span>
                 <div>
                   <DadText text={l.text} />
@@ -643,7 +709,10 @@ export default function Interview({ login, isPro }: { login: string; isPro: bool
         ) : (
           <ul>
             {topics.map(([t, v]) => (
-              <li key={t}><span className={`grade g-${v?.status}`}>{GRADE[v?.status] ?? "?"}</span> <b>{t}</b><div className="muted small">{v?.notes}</div></li>
+              <li key={t}>
+                {v?.status === "solid" || v?.status === "partial" || v?.status === "weak" ? <GradeMagnet status={v.status} /> : null}
+                <div><b>{t}</b><div className="muted small">{v?.notes}</div></div>
+              </li>
             ))}
           </ul>
         )}

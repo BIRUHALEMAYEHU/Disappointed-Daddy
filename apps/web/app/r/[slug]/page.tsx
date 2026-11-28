@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { currentUser } from "@/lib/auth";
 import { loadCard } from "@/lib/cards";
 import { appUrl } from "@/lib/env";
-import { LETTER, remark } from "@/lib/reportcard";
+import { remark } from "@/lib/reportcard";
+import { GradeMagnet } from "../../ui";
 import CardOwner from "./CardOwner";
 
 export const dynamic = "force-dynamic";
@@ -62,7 +63,7 @@ export default async function ReportCardPage({ params }: Props) {
             {card.topics.map((t) => (
               <tr key={t.topic}>
                 <th>{t.topic}</th>
-                <td className={`mono rc-grade g-${t.status}`}>{LETTER[t.status] ?? "?"}</td>
+                <td className="rc-grade"><GradeMagnet status={t.status} /></td>
                 <td>{t.notes}</td>
               </tr>
             ))}
@@ -72,7 +73,7 @@ export default async function ReportCardPage({ params }: Props) {
         <footer className="rc-foot">
           <p className="rc-remark">&ldquo;{remark(card.overall)}&rdquo;</p>
           <div className="rc-sign">
-            <span className="rc-sig">Dad</span>
+            <span className="rc-sig" aria-hidden="true">Dad</span>
             <span className="rc-sig-line">Signed, Dad</span>
           </div>
         </footer>
